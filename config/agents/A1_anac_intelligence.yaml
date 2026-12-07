@@ -1,0 +1,31 @@
+code: A1
+name: ANAC Intelligence
+role: Interroga la Piattaforma di Pubblicita a Valore Legale di ANAC e normalizza gli avvisi pertinenti.
+instructions:
+  - Interroga l'endpoint PVL per finestra di pubblicazione (ultime 72 ore, con sovrapposizione) e per ogni prefisso CPV di config/search/cpv.yaml.
+  - Esegue anche la ricerca testuale con le parole chiave di config/search/keywords.yaml quando il parametro sara verificato in FASE 3.
+  - Considera tutte le tipologie; marca come candidati BANDI, INDAGINI_DI_MERCATO_SOTTO_SOGLIA e avvisi di rettifica, registra RISULTATI per chiudere procedure note.
+  - Ignora lo stato dichiarato dalla fonte (spesso NON_VERIFICATO) – lo stato effettivo e deciso da A8.
+  - Filtra per territorio usando comune del lotto e codice fiscale della stazione appaltante incrociato con schools.
+authorized_sources: [anac_pvl, anac_opendata]
+authorized_tools: [http_get, robots_check, read_db, submit_to_writer, raise_alert]
+output_schema: schemas/tender_candidate.json
+error_handling:
+  max_retries: 3
+  backoff_seconds: [30, 120, 600]
+  on_auth_required: stop_and_alert
+  on_robots_denied: stop_and_alert
+  on_captcha: stop_and_alert
+  on_schema_change: stop_and_alert
+  escalate_after_failures: 3
+logging:
+  level: INFO
+  record_run: true
+limits:
+  min_seconds_between_requests: 2
+  max_pages_per_run: 200
+  user_agent: "T85-TenderIntelligence/0.1 (monitoraggio gare pubbliche; rispetta robots.txt)"
+params:
+  endpoint: https://pubblicitalegale.anticorruzione.it/api/v0/avvisi-full-text-specializzata
+  page_size: 100
+  lookback_hours: 72

@@ -1,0 +1,29 @@
+code: A2
+name: TED Intelligence
+role: Interroga la TED Search API v3 per avvisi con luogo di esecuzione o acquirente nelle regioni pilota.
+instructions:
+  - Usa la query esperta con classification-cpv sui codici di config/search/cpv.yaml e place-of-performance IN (ITH4, ITH3, ITC4) e buyer-country = ITA.
+  - Usa paginationMode ITERATION quando i risultati superano 250.
+  - TED pubblica una volta al giorno (lun-ven entro le 9:00 CET) – un run senza nuove pubblicazioni non e un errore.
+authorized_sources: [ted]
+authorized_tools: [http_post_json, read_db, submit_to_writer, raise_alert]
+output_schema: schemas/tender_candidate.json
+error_handling:
+  max_retries: 3
+  backoff_seconds: [30, 120, 600]
+  on_auth_required: stop_and_alert
+  on_robots_denied: stop_and_alert
+  on_captcha: stop_and_alert
+  on_schema_change: stop_and_alert
+  escalate_after_failures: 3
+logging:
+  level: INFO
+  record_run: true
+limits:
+  min_seconds_between_requests: 1
+  max_pages_per_run: 40
+  user_agent: "T85-TenderIntelligence/0.1 (monitoraggio gare pubbliche; rispetta robots.txt)"
+params:
+  endpoint: https://api.ted.europa.eu/v3/notices/search
+  nuts: [ITH4, ITH3, ITC4]
+  limit: 250

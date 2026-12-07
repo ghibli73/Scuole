@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Esito verifica qualita (A8)",
+  "type": "object",
+  "required": ["tender_id", "checked_at", "outcome"],
+  "properties": {
+    "tender_id": {"type": "string", "format": "uuid"}, "checked_at": {"type": "string", "format": "date-time"},
+    "outcome": {"enum": ["confirmed_open", "status_changed", "deadline_changed", "rectified", "auto_fixed", "escalated", "unreachable"]},
+    "new_status": {"type": ["string", "null"]}, "details": {"type": "object"}
+  }
+}

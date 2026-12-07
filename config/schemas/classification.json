@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Classificazione e punteggio (output A7)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tender_id", "classifier", "ruleset_version", "category", "is_relevant", "confidence", "reasons", "score"],
+  "properties": {
+    "tender_id": {"type": "string", "format": "uuid"},
+    "classifier": {"enum": ["rules", "semantic", "manual"]},
+    "ruleset_version": {"type": "string"},
+    "category": {"enum": ["viaggio_istruzione", "uscita_didattica", "stage_linguistico", "soggiorno_studio", "campo_scuola", "settimana_bianca", "mobilita_erasmus", "pcto_estero", "trasporto", "servizi_accessori", "non_pertinente"]},
+    "is_relevant": {"type": "boolean"},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "reasons": {"type": "array", "items": {"type": "string"}},
+    "duplicate_of": {"type": ["string", "null"], "format": "uuid"},
+    "score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relevance", "value", "t85_fit", "time", "completeness", "proximity", "explanation"],
+      "properties": {
+        "relevance": {"type": "integer", "minimum": 0, "maximum": 30},
+        "value": {"type": "integer", "minimum": 0, "maximum": 20},
+        "t85_fit": {"type": "integer", "minimum": 0, "maximum": 20},
+        "time": {"type": "integer", "minimum": 0, "maximum": 15},
+        "completeness": {"type": "integer", "minimum": 0, "maximum": 10},
+        "proximity": {"type": "integer", "minimum": 0, "maximum": 5},
+        "explanation": {"type": "object"}
+      }
+    }
+  }
+}

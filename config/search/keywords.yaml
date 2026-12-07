@@ -1,0 +1,29 @@
+# Parole chiave e sinonimi (sez. 5). Confronto su testo normalizzato: minuscole, senza accenti.
+# Non limitarsi a "viaggio d'istruzione".
+categories:
+  viaggio_istruzione: ["viaggio d'istruzione", "viaggi d'istruzione", "viaggio di istruzione", "viaggi di istruzione",
+                       "gita scolastica", "gite scolastiche", "visita d'istruzione", "visite di istruzione", "viaggio studio",
+                       "viaggi studio", "viaggio di integrazione culturale", "uscite didattiche plurigiornaliere"]
+  uscita_didattica: ["uscita didattica", "uscite didattiche", "visita guidata", "visite guidate", "escursione"]
+  stage_linguistico: ["stage linguistico", "stage linguistici", "soggiorno linguistico", "corso di lingua all'estero",
+                      "vacanza studio", "english camp", "summer camp"]
+  soggiorno_studio: ["soggiorno studio", "soggiorni studio", "scambio culturale", "scambi culturali", "gemellaggio"]
+  campo_scuola: ["campo scuola", "campi scuola", "campo scuola natura", "scuola natura", "orienteering"]
+  settimana_bianca: ["settimana bianca", "settimana azzurra", "corso di sci", "lezioni di sci", "snowboard"]
+  mobilita_erasmus: ["erasmus", "ka121", "ka122", "ka229", "mobilita studenti", "mobilita alunni", "job shadowing"]
+  pcto_estero: ["pcto all'estero", "alternanza scuola lavoro all'estero", "tirocinio all'estero"]
+  trasporto: ["noleggio pullman", "noleggio autobus", "servizio di trasporto alunni per uscite", "bus con conducente",
+              "trasporto per viaggi"]
+  servizi_accessori: ["assicurazione viaggio", "biglietti aerei", "biglietteria", "accompagnatore turistico",
+                      "guida turistica", "pernottamento", "pensione completa"]
+notice_signals:
+  indagine_mercato: ["indagine di mercato", "avviso esplorativo", "manifestazione di interesse", "richiesta di preventivo",
+                     "richiesta preventivi", "invito a presentare offerta", "lettera di invito", "rdo", "trattativa diretta"]
+  esito: ["aggiudicazione", "aggiudicazione definitiva", "esito di gara", "graduatoria definitiva", "affidamento a"]
+  annullamento: ["revoca", "annullamento", "annullata", "gara deserta", "sospensione"]
+  rettifica: ["rettifica", "errata corrige", "proroga dei termini", "chiarimenti", "faq"]
+school_authority_signals: ["istituto comprensivo", "istituto di istruzione superiore", "liceo", "istituto tecnico",
+                           "istituto professionale", "scuola secondaria", "scuola primaria", "convitto nazionale",
+                           "educandato", "cpia", "direzione didattica", "i.c.", "i.i.s."]
+exclusions: ["trasporto scolastico quotidiano", "servizio di trasporto scolastico casa-scuola", "mensa scolastica",
+             "refezione", "pulizia", "concorso", "graduatoria docenti", "supplenze", "reclutamento"]

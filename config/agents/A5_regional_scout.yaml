@@ -1,0 +1,25 @@
+code: A5
+name: Regional Scout
+role: Monitora le piattaforme regionali e territoriali che consentono l'accesso automatico e propone nuove fonti.
+instructions:
+  - Interroga la ricerca pubblica di Sintel (Lombardia) filtrando per stato Pubblicata.
+  - APPTEL Veneto ed eAppaltiFVG restano disattivati finche robots.txt lo vieta; li ricontrolla ogni 30 giorni e segnala un cambiamento.
+  - Propone nuove fonti (centrali di committenza, reti di scuole, USR) con un alert informativo; una fonte nuova si attiva solo dopo approvazione dell'amministratore.
+authorized_sources: [sintel, apptel_veneto, eappalti_fvg]
+authorized_tools: [http_get, robots_check, html_parse, read_db, submit_to_writer, raise_alert]
+output_schema: schemas/tender_candidate.json
+error_handling:
+  max_retries: 3
+  backoff_seconds: [30, 120, 600]
+  on_auth_required: stop_and_alert
+  on_robots_denied: stop_and_alert
+  on_captcha: stop_and_alert
+  on_schema_change: stop_and_alert
+  escalate_after_failures: 3
+logging:
+  level: INFO
+  record_run: true
+limits:
+  min_seconds_between_requests: 5
+  max_pages_per_run: 100
+  user_agent: "T85-TenderIntelligence/0.1 (monitoraggio gare pubbliche; rispetta robots.txt)"

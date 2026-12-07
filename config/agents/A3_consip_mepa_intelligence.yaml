@@ -1,0 +1,27 @@
+code: A3
+name: Consip MEPA Intelligence
+role: Monitora lo stato degli strumenti Consip rilevanti per i viaggi scolastici (AQ ID 2919) e riconosce le procedure MePA nelle altre fonti.
+instructions:
+  - Controlla la pagina pubblica dell'AQ ID 2919 per variazioni di stato, lotti, proroghe o nuove edizioni e genera un alert informativo.
+  - Non accede alla vetrina di acquistinretepa.it ne a MePA – robots.txt lo vieta e le RdO complete richiedono autenticazione.
+  - Marca participation = mepa sulle procedure di altre fonti che indicano MePA come piattaforma.
+authorized_sources: [consip_aq_viaggi]
+authorized_tools: [http_get, robots_check, html_parse, read_db, raise_alert]
+forbidden:
+  - Accesso a MePA o acquistinretepa.it con o senza credenziali.
+output_schema: schemas/source_notice.json
+error_handling:
+  max_retries: 3
+  backoff_seconds: [30, 120, 600]
+  on_auth_required: stop_and_alert
+  on_robots_denied: stop_and_alert
+  on_captcha: stop_and_alert
+  on_schema_change: stop_and_alert
+  escalate_after_failures: 3
+logging:
+  level: INFO
+  record_run: true
+limits:
+  min_seconds_between_requests: 5
+  max_pages_per_run: 5
+  user_agent: "T85-TenderIntelligence/0.1 (monitoraggio gare pubbliche; rispetta robots.txt)"

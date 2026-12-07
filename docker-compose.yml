@@ -1,0 +1,17 @@
+# FASE 2: solo il database. I servizi worker (scheduler + agenti) e web (dashboard)
+# si aggiungono nelle FASI 3-6.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: t85
+      POSTGRES_USER: t85_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?impostare POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backups:/backups
+    ports:
+      - "127.0.0.1:5432:5432"
+volumes:
+  pgdata:
