@@ -359,3 +359,42 @@ def test_configured_t85_destinations_exist_in_gazetteer():
     fit = scoring.config()["components"]["t85_fit"]
     wanted = fit["t85_destinations"] + fit["t85_language_destinations"]
     assert wanted and set(wanted) <= names
+
+
+def test_verbale_and_staff_selection_excluded():
+    c = classify({"title": "Verbale commissione valutazione candidature docenti accompagnatori mobilita Erasmus",
+                  "is_school_authority": True})
+    assert not c.is_relevant
+
+
+def test_schools_crawl_udine_first_and_access_refusals(aconn, monkeypatch):
+    aconn.execute("TRUNCATE schools CASCADE")
+    for code, prov, site in (("MIIC000001", "MI", "https://milano.example.it"),
+                             ("UDIC000001", "UD", "https://udine.example.it"),
+                             ("COIC000001", "CO", "https://trasparenza.example.it"),
+                             ("TVIC000001", "TV", "https://giu.example.it")):
+        aconn.execute("""INSERT INTO schools (mechanographic_code, name, is_state_school, region, province, website)
+                         VALUES (%s, %s, true, %s, %s, %s)""",
+                      (code, f"IC {code}", "FVG" if prov == "UD" else ("VEN" if prov == "TV" else "LOM"), prov, site))
+    order = []
+
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        order.append(req.url.host)
+        if req.url.host == "trasparenza.example.it":
+            return httpx.Response(403)
+        if req.url.host == "giu.example.it":
+            raise httpx.ConnectError("giu")
+        return httpx.Response(200, text="<html><body>home</body></html>", headers={"content-type": "text/html"})
+    _patch_client(monkeypatch, handler)
+    monkeypatch.setattr(jobs_mod, "DISCOVER_PER_RUN", 10)
+    run = FakeRun()
+    run.count = lambda a: None
+    jobs_mod.job_schools(aconn, run, {})
+    assert order[0] == "udine.example.it" and order[1] == "giu.example.it"   # UD, poi TV, poi Lombardia
+    st = {r[0]: r[1:] for r in aconn.execute(
+        "SELECT mechanographic_code, crawl_allowed, crawl_failures, crawl_note FROM schools").fetchall()}
+    assert st["COIC000001"][0] is False and "rifiuta" in st["COIC000001"][2]
+    assert st["TVIC000001"][:2] == (None, 1) and "non raggiungibile" in st["TVIC000001"][2]
+    assert st["UDIC000001"][0] is True and st["UDIC000001"][2] == "albo non trovato nel sito"
