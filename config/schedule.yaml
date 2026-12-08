@@ -7,6 +7,8 @@ jobs:
   - {name: schools_crawl,        agent: A4, cron: "0 2 * * *",     source: school_portals}
   - {name: mim_registry_refresh, agent: A4, cron: "0 4 15 9,10 *", source: mim_anagrafe}
   - {name: regional_scan,        agent: A5, cron: "0 3 * * *",     source: null}  # ricontrollo robots e stato fonti regionali
+  - {name: documents_analyze,    agent: A6, cron: "35 */4 * * *",  source: null}  # dopo le scansioni ANAC/TED
+  - {name: classify_score,       agent: A7, cron: "40 */4 * * *",  source: null}  # poi promozione e nuove gare
   - {name: deadline_check,       agent: A8, cron: "45 */4 * * *",  source: null}
   - {name: expiring_72h_check,   agent: A8, cron: "50 * * * *",    source: null}
   - {name: archive_closed,       agent: A8, cron: "30 1 * * *",    source: null}

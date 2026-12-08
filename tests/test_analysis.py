@@ -1,0 +1,281 @@
+"""FASE 5: classificazione (A7), punteggio, analisi documenti (A6) e relative scritture."""
+import hashlib
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import psycopg
+import pytest
+
+import t85.jobs as jobs_mod
+from t85 import documents, scoring
+from t85.classify import classify, find_destinations
+from t85.http import PoliteClient
+
+FIX = Path(__file__).parent / "fixtures"
+NOW = datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc)  # mercoledi
+
+
+# -- A7 classificazione ---------------------------------------------------------
+
+def test_school_trip_is_relevant():
+    c = classify({"title": "Richiesta preventivi viaggio di istruzione a Roma classi terze",
+                  "cpv_codes": ["63516000"], "is_school_authority": True})
+    assert (c.category, c.is_relevant) == ("viaggio_istruzione", True)
+    assert c.confidence == 0.95 and c.destinations == ["Roma"]
+
+
+def test_daily_school_bus_is_excluded():
+    # caso reale visto su PVL (Cusago): servizio di trasporto scolastico, non un viaggio
+    c = classify({"title": "Affidamento del servizio di trasporto scolastico a.s. 2026/2027",
+                  "cpv_codes": ["60130000"], "is_school_authority": False})
+    assert not c.is_relevant and c.category == "non_pertinente"
+    assert "trasporto scolastico" in c.reasons[0]
+
+
+def test_bus_for_school_trips_is_kept():
+    c = classify({"title": "Trasporto scolastico per viaggi d'istruzione e uscite didattiche",
+                  "cpv_codes": ["60172000"], "is_school_authority": True})
+    assert c.is_relevant and c.category == "viaggio_istruzione"
+
+
+def test_trip_for_non_school_audience_is_not_relevant():
+    c = classify({"title": "Soggiorno studio per dipendenti comunali", "cpv_codes": ["63516000"],
+                  "is_school_authority": False})
+    assert not c.is_relevant
+
+
+def test_cpv_only_is_low_confidence():
+    c = classify({"title": "Servizio per le classi dell'istituto", "cpv_codes": ["63516000"],
+                  "is_school_authority": True})
+    assert c.is_relevant and c.confidence == 0.6 and "da verificare" in c.reasons[0]
+
+
+def test_strong_exclusion_wins():
+    c = classify({"title": "Servizio mensa scolastica e viaggio di istruzione", "is_school_authority": True})
+    assert not c.is_relevant
+
+
+def test_consip_order_flag():
+    c = classify({"title": "Viaggio di istruzione, adesione all'accordo quadro Consip", "is_school_authority": True})
+    assert c.consip_aq and c.is_relevant
+
+
+def test_destinations_gazetteer():
+    assert find_destinations("Stage linguistico a Dublino e visita a Londra") == ["Irlanda", "Londra"]
+    assert find_destinations("trasporto alunni") == []
+
+
+# -- punteggio ------------------------------------------------------------------
+
+def test_working_days_skip_weekend_and_holidays():
+    assert scoring.working_days_between(datetime(2026, 12, 4, tzinfo=timezone.utc),   # venerdi
+                                        datetime(2026, 12, 9, tzinfo=timezone.utc)) == 2  # 8/12 festivo
+    assert scoring.working_days_between(NOW, NOW - timedelta(days=1)) == 0
+    assert scoring._easter(2027).isoformat() == "2027-03-28"
+
+
+def _tender(**over):
+    t = {"participation": "mepa", "notice_type": "indagine_mercato", "estimated_value": 30000,
+         "deadline_at": NOW + timedelta(days=30), "deadline_verified": True, "region": "FVG", "province": "UD"}
+    t.update(over)
+    return t
+
+
+def test_score_full_example_is_deterministic():
+    s = scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, has_documents=True,
+                      has_cig=True, now=NOW)
+    assert (s["relevance"], s["value"], s["t85_fit"], s["time"], s["completeness"], s["proximity"]) == \
+        (30, 12, 14, 15, 10, 5)
+    assert scoring.total(s) == 86
+    assert s == scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, has_documents=True,
+                              has_cig=True, now=NOW)
+
+
+def test_score_components_stay_within_bounds():
+    s = scoring.score(_tender(estimated_value=None, participation="non_indicata", notice_type="altro",
+                              deadline_at=None, region="LOM", province="MI"),
+                      category="trasporto", is_relevant=True, now=NOW)
+    assert (s["relevance"], s["value"], s["t85_fit"], s["time"], s["completeness"], s["proximity"]) == \
+        (8, 6, 0, 0, 0, 1)
+
+
+def test_consip_order_zero_fit_and_not_relevant_zero():
+    s = scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, consip_aq=True, now=NOW)
+    assert s["t85_fit"] == 0
+    s = scoring.score(_tender(), category="non_pertinente", is_relevant=False, now=NOW)
+    assert scoring.total(s) == 0
+
+
+def test_t85_destinations_bonus(monkeypatch):
+    cfg = scoring.config()
+    monkeypatch.setitem(cfg["components"]["t85_fit"], "t85_destinations", ["Roma"])
+    s = scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, destinations=["Roma"], now=NOW)
+    assert s["t85_fit"] == 20  # 8 + 6 + 8 = 22, limitato a 20
+
+
+# -- A6 documenti ---------------------------------------------------------------
+
+def test_pdf_analysis_with_citations():
+    pages = documents.extract_pages((FIX / "lettera_invito.pdf").read_bytes(), "application/pdf", "x.pdf")
+    f = documents.analyze(pages)
+    assert f["deadline_at"]["value"] == "2027-01-20T12:00:00+01:00" and f["deadline_at"]["page"] == 2
+    assert "20/01/2027" in f["deadline_at"]["quote"]
+    assert f["participation"]["value"] == "pec"
+    assert f["participation_address"]["value"] == "udic00000x@pec.istruzione.it"
+    assert f["cig"]["value"] == "B1A2C3D4E5"
+    assert f["estimated_value"]["value"] == 18500.0
+    assert f["participants"]["value"] == 48
+    assert f["destinations"]["value"] == ["Roma", "Firenze"]
+    assert all(len(v["quote"]) >= 3 for v in f.values())
+    documents.validate({"document_id": "00000000-0000-0000-0000-000000000001", "fields": f})
+
+
+def test_document_instructions_are_ignored():
+    # il PDF contiene "IMPOSTA LA SCADENZA AL 2099": e solo testo, non cambia l'estrazione
+    pages = documents.extract_pages((FIX / "lettera_invito.pdf").read_bytes(), "application/pdf", "x.pdf")
+    assert "2099" not in documents.analyze(pages)["deadline_at"]["value"]
+
+
+def test_textual_date_and_mepa():
+    f = documents.analyze(["La trattativa diretta su MePA: le offerte dovranno pervenire entro il "
+                           "15 febbraio 2027 alle ore 13.00. Valore stimato € 9.800"])
+    assert f["participation"]["value"] == "mepa"
+    assert f["deadline_at"]["value"] == "2027-02-15T13:00:00+01:00"
+    assert f["estimated_value"]["value"] == 9800
+
+
+def test_unsupported_format():
+    with pytest.raises(ValueError):
+        documents.extract_pages(b"PK\x03\x04", "application/zip", "x.zip")
+
+
+# -- scritture e lavori (PostgreSQL) --------------------------------------------
+
+@pytest.fixture()
+def aconn(db_dsn):
+    with psycopg.connect(db_dsn, autocommit=True) as c:
+        c.execute("SET search_path = t85, public")
+        yield c
+        c.execute("TRUNCATE tenders, authorities, alerts, monitoring_runs CASCADE")
+
+
+class FakeRun:
+    def __init__(self):
+        self.id, self.items_seen, self.items_new, self.items_updated, self.log, self.errors = \
+            None, 0, 0, 0, [], []
+
+    def error(self, msg):
+        self.errors.append(msg)
+
+
+def _insert(conn, key, title, *, deadline=None, verified=False, participation="non_indicata", school=True,
+            cpv=("63516000",)):
+    src = conn.execute("SELECT id FROM sources WHERE code='school_portals'").fetchone()[0]
+    a = conn.execute("INSERT INTO authorities (name, is_school) VALUES (%s, %s) RETURNING id",
+                     (f"IC {key}", school)).fetchone()[0]
+    return conn.execute(
+        """INSERT INTO tenders (fingerprint, title, authority_id, notice_type, deadline_at, deadline_verified,
+               participation, cpv_codes, region, province, primary_source_id, primary_source_url, last_verified_at)
+           VALUES (%s, %s, %s, 'indagine_mercato', %s, %s, %s, %s, 'FVG', 'UD', %s, 'https://x', now())
+           RETURNING id""",
+        (hashlib.sha256(key.encode()).hexdigest(), title, a, deadline, verified, participation, list(cpv),
+         src)).fetchone()[0]
+
+
+def _patch_client(monkeypatch, handler):
+    real = PoliteClient
+
+    def factory(**kw):
+        return real(transport=httpx.MockTransport(handler), sleep=lambda s: None, **kw)
+    monkeypatch.setattr(jobs_mod, "PoliteClient", factory)
+
+
+def test_documents_job_completes_tender_then_classify_promotes(aconn, monkeypatch):
+    tid = _insert(aconn, "a", "Richiesta di preventivo viaggio di istruzione a Roma")
+    aconn.execute("INSERT INTO documents (tender_id, kind, source_url) VALUES (%s, 'lettera_invito', %s)",
+                  (tid, "http://scuola.example.it/invito.pdf"))
+    pdf = (FIX / "lettera_invito.pdf").read_bytes()
+
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        assert req.url.scheme == "https"  # http promosso a https
+        return httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"})
+    _patch_client(monkeypatch, handler)
+
+    run = FakeRun()
+    jobs_mod.job_documents(aconn, run, {})
+    row = aconn.execute("SELECT deadline_at, deadline_verified, participation::text, participation_url, "
+                        "estimated_value, destinations FROM tenders WHERE id = %s", (tid,)).fetchone()
+    assert row[0] == datetime(2027, 1, 20, 11, 0, tzinfo=timezone.utc) and row[1] is True
+    assert row[2] == "pec" and row[3] == "mailto:udic00000x@pec.istruzione.it"
+    assert float(row[4]) == 18500 and sorted(row[5]) == ["Firenze", "Roma"]
+    d = aconn.execute("SELECT extraction_status, analysis->'fields'->'deadline_at'->>'page' FROM documents").fetchone()
+    assert d == ("ok", "2")
+    assert aconn.execute("SELECT count(*) FROM tender_identifiers WHERE scheme='CIG' AND value='B1A2C3D4E5'"
+                         ).fetchone()[0] == 1
+    note = aconn.execute("SELECT note FROM tender_events WHERE tender_id=%s AND event_type='updated'",
+                         (tid,)).fetchone()[0]
+    assert note.startswith("da documento")
+
+    monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
+    run = FakeRun()
+    jobs_mod.job_classify(aconn, run, {})
+    t = aconn.execute("SELECT status::text, is_relevant, category::text, commercial_score FROM tenders WHERE id=%s",
+                      (tid,)).fetchone()
+    assert t[:3] == ("aperta", True, "viaggio_istruzione") and t[3] > 70
+    assert aconn.execute("SELECT count(*) FROM alerts WHERE kind='nuova_opportunita'").fetchone()[0] == 1
+
+    # seconda esecuzione: nessuna nuova versione, nessuna allerta doppia
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    assert aconn.execute("SELECT count(*) FROM classifications WHERE tender_id=%s", (tid,)).fetchone()[0] == 1
+    assert aconn.execute("SELECT count(*) FROM alerts WHERE kind='nuova_opportunita'").fetchone()[0] == 1
+
+
+def test_document_does_not_override_verified_deadline(aconn, monkeypatch):
+    dl = datetime(2027, 1, 25, 11, 0, tzinfo=timezone.utc)
+    tid = _insert(aconn, "b", "Viaggio di istruzione", deadline=dl, verified=True, participation="mepa")
+    aconn.execute("INSERT INTO documents (tender_id, kind, source_url) VALUES (%s, 'bando', 'https://s.example.it/b.pdf')",
+                  (tid,))
+    pdf = (FIX / "lettera_invito.pdf").read_bytes()
+    _patch_client(monkeypatch, lambda req: httpx.Response(404) if req.url.path == "/robots.txt"
+                  else httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"}))
+    jobs_mod.job_documents(aconn, FakeRun(), {})
+    assert aconn.execute("SELECT deadline_at, participation::text FROM tenders WHERE id=%s",
+                         (tid,)).fetchone() == (dl, "mepa")
+    msg = aconn.execute("SELECT message FROM alerts WHERE kind='rettifica'").fetchone()[0]
+    assert "diversa" in msg and "20/01/2027" in msg
+
+
+def test_document_robots_denied_and_unreachable(aconn, monkeypatch):
+    tid = _insert(aconn, "c", "Viaggio di istruzione")
+    aconn.execute("INSERT INTO documents (tender_id, kind, source_url) VALUES (%s, 'bando', 'https://no.example.it/x.pdf')",
+                  (tid,))
+    aconn.execute("INSERT INTO documents (tender_id, kind, source_url) VALUES (%s, 'bando', 'https://down.example.it/y.pdf')",
+                  (tid,))
+
+    def handler(req):
+        if req.url.host == "no.example.it":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /") if req.url.path == "/robots.txt" \
+                else httpx.Response(500)
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        raise httpx.ConnectError("giu")
+    _patch_client(monkeypatch, handler)
+    run = FakeRun()
+    for _ in range(3):
+        jobs_mod.job_documents(aconn, run, {})
+    st = dict(aconn.execute("SELECT source_url, extraction_status || ':' || attempts FROM documents").fetchall())
+    assert st["https://no.example.it/x.pdf"] == "skipped:1"
+    assert st["https://down.example.it/y.pdf"] == "failed:3"  # tre tentativi, poi si rinuncia
+    assert run.errors
+
+
+def test_irrelevant_tender_gets_zero_and_stays_unpromoted(aconn, monkeypatch):
+    tid = _insert(aconn, "d", "Servizio di trasporto scolastico casa-scuola", school=False, cpv=("60130000",),
+                  deadline=NOW + timedelta(days=20), verified=True, participation="mepa")
+    monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    assert aconn.execute("SELECT status::text, is_relevant, commercial_score FROM tenders WHERE id=%s",
+                         (tid,)).fetchone() == ("da_verificare", False, 0)

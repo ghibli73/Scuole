@@ -1,6 +1,6 @@
 [project]
 name = "t85-school-tender-intelligence"
-version = "0.3.0"
+version = "0.4.0"
 description = "Monitoraggio gare e opportunita pubbliche per viaggi di istruzione (Turismo 85)"
 requires-python = ">=3.11"
 dependencies = [
@@ -10,6 +10,7 @@ dependencies = [
   "httpx>=0.27",
   "beautifulsoup4>=4.12",
   "lxml>=5.0",
+  "pypdf>=4.0",
 ]
 
 [project.scripts]

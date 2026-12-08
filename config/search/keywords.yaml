@@ -27,3 +27,15 @@ school_authority_signals: ["istituto comprensivo", "istituto di istruzione super
                            "educandato", "cpia", "direzione didattica", "i.c.", "i.i.s."]
 exclusions: ["trasporto scolastico quotidiano", "servizio di trasporto scolastico casa-scuola", "mensa scolastica",
              "refezione", "pulizia", "concorso", "graduatoria docenti", "supplenze", "reclutamento"]
+# Esclusioni deboli: valgono solo se il testo non contiene una categoria di viaggio vera e propria
+# (es. "trasporto scolastico" esclude lo scuolabus, ma non "trasporto scolastico per viaggi d'istruzione").
+weak_exclusions: ["trasporto scolastico", "scuolabus", "scuola bus", "trasporto alunni casa scuola",
+                  "trasporto disabili", "trasporto anziani", "soggiorni climatici", "soggiorno climatico",
+                  "centri estivi comunali", "trasferta dipendenti", "missioni del personale"]
+# Il servizio deve essere destinato a istituzioni scolastiche o studenti (A7).
+audience_signals: ["alunni", "alunne", "studenti", "studentesse", "allievi", "classi", "classe", "scolastico",
+                   "scolastica", "scolastici", "scolastiche", "scuola", "scuole", "istituto", "liceo",
+                   "docenti accompagnatori", "a s 2026 2027", "a s 2025 2026", "anno scolastico", "erasmus"]
+# Segnale che si tratta di un ordinativo su Accordo Quadro Consip (non partecipabile da T85).
+consip_aq_signals: ["accordo quadro consip", "adesione all'accordo quadro", "ordinativo di fornitura",
+                    "aq viaggi di istruzione", "appalto specifico aq"]

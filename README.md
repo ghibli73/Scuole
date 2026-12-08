@@ -9,8 +9,9 @@ Piattaforma per Turismo 85 che intercetta gare e opportunità pubbliche per viag
 | 1. Analisi tecnica delle fonti | Completata, vedi `docs/fonti.md` |
 | 2. Progettazione database e architettura | Completata e approvata |
 | 3. Connettori di acquisizione | Completata e verificata dal vivo |
-| 4. Agenti e automazioni | Completata, in attesa di verifica sul PC |
-| 5–8 | Da fare |
+| 4. Agenti e automazioni | Completata, attiva sul PC |
+| 5. Classificazione, punteggio, analisi documenti | In revisione |
+| 6–8 | Da fare |
 
 ## Contenuto
 

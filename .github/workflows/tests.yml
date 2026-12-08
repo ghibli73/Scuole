@@ -40,9 +40,11 @@ jobs:
           docker compose up -d worker
           sleep 20
           docker compose logs worker | tee worker.log
-          grep -q "scheduler avviato con 10 lavori" worker.log
+          grep -q "scheduler avviato con 12 lavori" worker.log
           docker compose run --rm app jobs list
           docker compose run --rm app jobs run deadline_check
+          docker compose run --rm app jobs run classify_score
+          docker compose run --rm app tenders --all --why
           docker compose run --rm app jobs run db_backup
           ls -la backups
           docker compose down -v

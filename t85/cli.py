@@ -228,6 +228,25 @@ def cmd_alerts(_args) -> None:
         print("nessuna allerta aperta")
 
 
+def cmd_tenders(args) -> None:
+    """Elenco delle procedure attive con punteggio, stato, scadenza e motivo della classificazione."""
+    conn = _connect()
+    where = "t.status IN ('da_verificare','aperta','sospesa')" + ("" if args.all else " AND t.is_relevant IS TRUE")
+    rows = conn.execute(
+        f"""SELECT t.commercial_score, t.status::text, t.deadline_at AT TIME ZONE 'Europe/Rome', t.region::text,
+                   t.category::text, t.title, a.name, t.relevance_note
+            FROM tenders t JOIN authorities a ON a.id = t.authority_id WHERE {where}
+            ORDER BY t.commercial_score DESC NULLS LAST, t.deadline_at LIMIT 100""").fetchall()
+    for sc, st, dl, reg, cat, title, auth, note in rows:
+        dls = f"{dl:%d/%m/%Y %H:%M}" if dl else "scadenza ?"
+        print(f"{sc if sc is not None else '-':>3} {st:13} {dls:16} {reg or '-':3} {cat or '-':18} "
+              f"{title[:70]} – {auth[:40]}")
+        if args.why and note:
+            print(f"      {note}")
+    if not rows:
+        print("nessuna procedura" + ("" if args.all else " pertinente"))
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="t85")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -259,6 +278,10 @@ def main(argv=None) -> None:
     j.add_argument("name", nargs="?")
     j.set_defaults(fn=cmd_jobs)
     sub.add_parser("alerts").set_defaults(fn=cmd_alerts)
+    tl = sub.add_parser("tenders", help="procedure attive per punteggio")
+    tl.add_argument("--all", action="store_true", help="anche quelle non pertinenti")
+    tl.add_argument("--why", action="store_true", help="mostra il motivo della classificazione")
+    tl.set_defaults(fn=cmd_tenders)
     args = p.parse_args(argv)
     args.fn(args)
 
