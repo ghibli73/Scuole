@@ -31,9 +31,18 @@ jobs:
         env:
           POSTGRES_PASSWORD: ci-password
         run: |
+          chmod 777 backups
           docker compose up -d db
           docker compose run --rm app migrate
           docker compose run --rm app migrate
           docker compose run --rm -v "$PWD/tests/fixtures:/fixtures:ro" app load-mim --file /fixtures/mim_sample.csv
           docker compose run --rm app --help
+          docker compose up -d worker
+          sleep 20
+          docker compose logs worker | tee worker.log
+          grep -q "scheduler avviato con 10 lavori" worker.log
+          docker compose run --rm app jobs list
+          docker compose run --rm app jobs run deadline_check
+          docker compose run --rm app jobs run db_backup
+          ls -la backups
           docker compose down -v

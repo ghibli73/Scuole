@@ -6,6 +6,9 @@
   python -m t85.cli run pvl|ted|schools [--dry-run] [--limit N]
   python -m t85.cli probe            # prova dal vivo di tutte le fonti, senza scrivere nel database
   python -m t85.cli backup DIR
+  python -m t85.cli worker           # scheduler permanente (A0)
+  python -m t85.cli jobs list|run NOME|resume NOME
+  python -m t85.cli alerts           # allerte aperte
 
 La connessione si legge da T85_DATABASE_URL.
 """
@@ -180,6 +183,51 @@ def cmd_backup(args) -> None:
     print(out)
 
 
+def cmd_worker(args) -> None:
+    import logging
+
+    from t85.scheduler import Scheduler
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    if args.migrate:
+        for v in migrate_mod.migrate(_dsn()):
+            logging.info("migrazione applicata: %s", v)
+    Scheduler(_dsn()).loop(interval=args.interval)
+
+
+def cmd_jobs(args) -> None:
+    from t85.scheduler import Scheduler
+
+    sched = Scheduler(_dsn())
+    conn = _connect()
+    sched.sync(conn)
+    if args.action == "list":
+        rows = conn.execute(
+            """SELECT name, agent_code, cron, next_fire_at AT TIME ZONE 'Europe/Rome', last_status,
+                      consecutive_failures, suspended FROM scheduled_jobs ORDER BY next_fire_at""").fetchall()
+        for r in rows:
+            flag = "SOSPESO" if r[6] else ""
+            print(f"{r[0]:22} {r[1]} {r[2]:16} prossima {r[3]:%d/%m %H:%M}  ultimo={r[4] or '-'} "
+                  f"errori={r[5]} {flag}")
+    elif args.action == "run":
+        print(sched.run_job(conn, args.name, manual=True))
+    elif args.action == "resume":
+        conn.execute("UPDATE scheduled_jobs SET suspended = false, suspended_reason = NULL, "
+                     "consecutive_failures = 0 WHERE name = %s", (args.name,))
+        print(f"{args.name} riattivato")
+
+
+def cmd_alerts(_args) -> None:
+    conn = _connect()
+    rows = conn.execute(
+        """SELECT created_at AT TIME ZONE 'Europe/Rome', severity, kind, message FROM alerts
+           WHERE acknowledged_at IS NULL ORDER BY created_at DESC LIMIT 50""").fetchall()
+    for r in rows:
+        print(f"{r[0]:%d/%m %H:%M} {r[1]:8} {r[2]:22} {r[3]}")
+    if not rows:
+        print("nessuna allerta aperta")
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="t85")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -202,6 +250,15 @@ def main(argv=None) -> None:
     b = sub.add_parser("backup")
     b.add_argument("dir")
     b.set_defaults(fn=cmd_backup)
+    w = sub.add_parser("worker")
+    w.add_argument("--interval", type=float, default=30)
+    w.add_argument("--migrate", action="store_true", help="applica le migrazioni prima di partire")
+    w.set_defaults(fn=cmd_worker)
+    j = sub.add_parser("jobs")
+    j.add_argument("action", choices=["list", "run", "resume"])
+    j.add_argument("name", nargs="?")
+    j.set_defaults(fn=cmd_jobs)
+    sub.add_parser("alerts").set_defaults(fn=cmd_alerts)
     args = p.parse_args(argv)
     args.fn(args)
 

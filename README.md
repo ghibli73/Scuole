@@ -8,8 +8,9 @@ Piattaforma per Turismo 85 che intercetta gare e opportunità pubbliche per viag
 |---|---|
 | 1. Analisi tecnica delle fonti | Completata, vedi `docs/fonti.md` |
 | 2. Progettazione database e architettura | Completata e approvata |
-| 3. Connettori di acquisizione | Completata, in attesa di verifica dal vivo sul server |
-| 4–8 | Da fare |
+| 3. Connettori di acquisizione | Completata e verificata dal vivo |
+| 4. Agenti e automazioni | Completata, in attesa di verifica sul PC |
+| 5–8 | Da fare |
 
 ## Contenuto
 
@@ -17,6 +18,7 @@ Piattaforma per Turismo 85 che intercetta gare e opportunità pubbliche per viag
 - `docs/fonti.md` – fonti verificate e contesto di mercato (AQ Consip ID 2919)
 - `docs/installazione.md` – installazione con Docker e verifica dal vivo
 - `t85/` – client HTTP conforme, Database Writer, connettori PVL, TED, anagrafe MIM, albi scolastici, riga di comando
+- `t85/scheduler.py`, `t85/jobs.py`, `t85/cron.py` – scheduler persistente (A0) e lavori degli agenti
 - `db/migrations/` – schema PostgreSQL e fonti iniziali
 - `config/agents/` – configurazione degli agenti A0–A8
 - `config/schemas/` – schemi JSON degli output degli agenti
