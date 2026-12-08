@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 
 from psycopg import Connection
 
+from t85.schoolname import SCHOOL_SQL, school_label
+
 ROME = ZoneInfo("Europe/Rome")
 e = html.escape
 
@@ -57,11 +59,19 @@ class Digest:
         return not (self.new or self.expiring or self.followed_changes or self.anomalies)
 
 
+def _who(authority: str, school: str | None, title: str, descr: str | None) -> str:
+    """Istituto in evidenza; la stazione appaltante solo se diversa."""
+    name, _ = school_label(school, title, descr)
+    if not name:
+        return f"Istituto non indicato · gara di {authority}"
+    return name if name.strip().lower() == authority.strip().lower() else f"{name} · gara di {authority}"
+
+
 def collect(conn: Connection, since: datetime | None) -> Digest:
     d = Digest()
     rows = conn.execute(
-        """SELECT al.id, t.id, t.commercial_score, t.title, a.name, t.deadline_at, t.category::text,
-                  concat_ws(', ', t.municipality, t.province)
+        f"""SELECT al.id, t.id, t.commercial_score, t.title, a.name, t.deadline_at, t.category::text,
+                  concat_ws(', ', t.municipality, t.province), {SCHOOL_SQL}, t.description
            FROM t85.alerts al JOIN t85.tenders t ON t.id = al.tender_id
            JOIN t85.authorities a ON a.id = t.authority_id
            LEFT JOIN t85.tender_feedback f ON f.tender_id = t.id
@@ -71,12 +81,17 @@ def collect(conn: Connection, since: datetime | None) -> Digest:
            ORDER BY t.commercial_score DESC NULLS LAST, t.deadline_at""").fetchall()
     for r in rows:
         d.alert_ids.append(r[0])
-        d.new.append(r[1:])
-    d.expiring = conn.execute(
-        """SELECT v.id, v.commercial_score, v.title, v.authority_name, v.deadline_at, v.category::text,
-                  concat_ws(', ', v.municipality, v.province)
-           FROM t85.v_expiring_72h v LEFT JOIN t85.tender_feedback f ON f.tender_id = v.id
+        tid, score, title, auth, dl, cat, place, school, descr = r[1:]
+        d.new.append((tid, score, title, _who(auth, school, title, descr), dl, cat, place))
+    rows = conn.execute(
+        f"""SELECT t.id, t.commercial_score, t.title, a.name, t.deadline_at, t.category::text,
+                  concat_ws(', ', t.municipality, t.province), {SCHOOL_SQL}, t.description
+           FROM t85.v_expiring_72h v JOIN t85.tenders t ON t.id = v.id
+           JOIN t85.authorities a ON a.id = t.authority_id
+           LEFT JOIN t85.tender_feedback f ON f.tender_id = v.id
            WHERE f.decision IS DISTINCT FROM 'scartata' ORDER BY v.deadline_at""").fetchall()
+    d.expiring = [(tid, score, title, _who(auth, school, title, descr), dl, cat, place)
+                  for tid, score, title, auth, dl, cat, place, school, descr in rows]
     d.followed_changes = conn.execute(
         """SELECT t.id, t.title, ev.event_type, ev.occurred_at
            FROM t85.tender_events ev JOIN t85.tenders t ON t.id = ev.tender_id

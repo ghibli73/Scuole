@@ -174,3 +174,31 @@ def test_digest_skipped_without_config_and_excludes_discarded(aconn):
     assert daily_digest(aconn, cfg=None) == "saltata"
     subject, text, _ = render(collect(aconn, None), "http://localhost:8085", NOW)
     assert "nessuna nuova gara" in subject and "Nessuna novita" in text
+
+
+def test_school_name_from_text():
+    from t85.schoolname import from_text
+    assert from_text("Richiesta preventivi IIS Malignani Udine classi quarte") == "IIS Malignani Udine"
+    assert from_text('Liceo Scientifico "G. Marinelli" - stage') == 'Liceo Scientifico "G. Marinelli"'
+    assert from_text("viaggio istituto comprensivo di Tarcento a Roma") == "istituto comprensivo di Tarcento"
+    assert from_text("Servizi di organizzazione viaggi [Codice iniziativa: 26PGR281]") is None
+
+
+def test_school_highlighted_in_dashboard_and_email(aconn, db_dsn):
+    src = aconn.execute("SELECT id FROM sources WHERE code='anac_pvl'").fetchone()[0]
+    reg = aconn.execute("INSERT INTO authorities (name) VALUES ('REGIONE ESEMPIO') RETURNING id").fetchone()[0]
+    t1 = aconn.execute(
+        """INSERT INTO tenders (fingerprint, title, authority_id, notice_type, status, deadline_at, deadline_verified,
+               participation, is_relevant, commercial_score, primary_source_id, primary_source_url, last_verified_at)
+           VALUES (%s, 'Stage linguistico per IIS Malignani Udine', %s, 'bando', 'aperta', now() + interval '20 days',
+                   true, 'mepa', true, 90, %s, 'https://x', now()) RETURNING id""",
+        ("1" * 64, reg, src)).fetchone()[0]
+    _tender(aconn, "scuola", "Viaggio a Roma")  # stazione appaltante = scuola "IC scuola"
+    page = call(Dashboard(db_dsn), "GET", "/")[2]
+    assert "<b>IIS Malignani Udine</b>" in page and "gara di REGIONE ESEMPIO" in page
+    assert "<b>IC scuola</b>" in page
+    assert "IIS Malignani Udine" in call(Dashboard(db_dsn), "GET", f"/gara/{t1}")[2]
+    aconn.execute("INSERT INTO alerts (kind, severity, tender_id, message, dedup_key) VALUES "
+                  "('nuova_opportunita', 'info', %s, 'x', 'n1')", (t1,))
+    d = collect(aconn, None)
+    assert d.new[0][3] == "IIS Malignani Udine · gara di REGIONE ESEMPIO"

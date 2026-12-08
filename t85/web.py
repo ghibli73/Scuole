@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
+from t85.schoolname import SCHOOL_SQL, school_label
+
 ROME = ZoneInfo("Europe/Rome")
 REGIONS = {"FVG": "Friuli Venezia Giulia", "VEN": "Veneto", "LOM": "Lombardia"}
 CATEGORIES = {
@@ -92,7 +94,7 @@ button.follow{border-color:var(--hi);color:var(--hi)}button.discard{color:#9a2b2
 .score{font-size:22px;font-weight:700;text-align:center;border-radius:8px;padding:8px 0;color:#fff}
 .s-high{background:var(--hi)}.s-mid{background:var(--mid)}.s-low{background:var(--lo)}.s-none{background:#c4c8cf}
 .title{font-weight:600;color:var(--ink);text-decoration:none}.title:hover{text-decoration:underline}
-.meta{color:var(--muted);font-size:13px;margin-top:4px}.meta b{color:var(--ink);font-weight:600}
+.meta{color:var(--muted);font-size:13px;margin-top:4px}.school{font-size:14px;margin-top:4px}.meta b{color:var(--ink);font-weight:600}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:#eef2f7;margin-right:4px}
 .tag.urgent{background:#fdecea;color:#9a2b2b}.tag.follow{background:#e7f4ea;color:var(--hi)}
 .actions{display:flex;flex-direction:column;gap:6px;min-width:110px}
@@ -114,6 +116,16 @@ def _page(title: str, body: str) -> bytes:
 <header><h1><a href="/" style="color:inherit;text-decoration:none">T85 · Gare per le scuole</a></h1>
 <span class="sub">Viaggi d'istruzione, soggiorni linguistici, Erasmus+ · FVG, Veneto, Lombardia</span></header>
 <main>{body}</main></body></html>""".encode("utf-8")
+
+
+def _school_html(school: str | None, guessed: bool, authority: str) -> str:
+    """Istituto in evidenza; la stazione appaltante solo se diversa."""
+    if school:
+        out = f"<b>{e(school)}</b>"
+        if school.strip().lower() != (authority or "").strip().lower():
+            out += f' <span class="meta">· gara di {e(authority)}</span>'
+        return out
+    return f'<b>Istituto non indicato</b> <span class="meta">· gara di {e(authority)}</span>'
 
 
 class Dashboard:
@@ -231,7 +243,7 @@ class Dashboard:
             rows = c.execute(
                 f"""SELECT t.id, t.commercial_score, t.title, a.name, t.deadline_at, t.region::text, t.province,
                            t.municipality, t.category::text, t.participation::text, t.estimated_value,
-                           t.destinations, f.decision, f.decided_by
+                           t.destinations, f.decision, f.decided_by, {SCHOOL_SQL}, t.description
                     FROM tenders t JOIN authorities a ON a.id = t.authority_id
                     LEFT JOIN tender_feedback f ON f.tender_id = t.id
                     WHERE {' AND '.join(where)}
@@ -271,7 +283,8 @@ class Dashboard:
 
     def _card(self, r, now, back) -> str:
         (tid, score, title, authority, deadline, region, province, municipality, cat, part, value, dests,
-         decision, by) = r
+         decision, by, school, descr) = r
+        school, guessed = school_label(school, title, descr)
         urgent = deadline and (deadline - now).total_seconds() < 72 * 3600
         place = ", ".join(x for x in (municipality, province) if x) or REGIONS.get(region or "", "")
         tags = f'<span class="tag">{e(CATEGORIES.get(cat or "", cat or ""))}</span>'
@@ -291,7 +304,7 @@ class Dashboard:
                        '<button class="discard" type="submit" name="decisione" value="scartata">Scarta</button>')
         return f"""<div class="card"><div class="score {_score_class(score)}">{score if score is not None else "–"}</div>
 <div><a class="title" href="/gara/{tid}">{e(title)}</a>
-<div class="meta">{e(authority)}{f" · {e(place)}" if place else ""}</div>
+<div class="school">{_school_html(school, guessed, authority)}{f" · {e(place)}" if place else ""}</div>
 <div class="meta">Scadenza: {dl} · Valore: {_money(value)} · Partecipazione: {e(PARTICIPATION.get(part, part))}</div>
 <div class="meta">{tags}</div></div>
 <form class="actions" method="post" action="/gara/{tid}/decisione"><input type="hidden" name="torna" value="{e(back)}">{actions}</form></div>"""
@@ -303,9 +316,10 @@ class Dashboard:
                           t.deadline_verified, t.participation::text, t.participation_url, t.estimated_value,
                           t.cpv_codes, t.region::text, t.province, t.municipality, t.category::text,
                           t.commercial_score, t.relevance_note, t.primary_source_url, t.destinations,
-                          t.published_at, t.notice_type::text, f.decision, f.decided_by
+                          t.published_at, t.notice_type::text, f.decision, f.decided_by, {SCHOOL_SQL}
                    FROM tenders t JOIN authorities a ON a.id = t.authority_id
-                   LEFT JOIN tender_feedback f ON f.tender_id = t.id WHERE t.id = %s""", (tender_id,)).fetchone()
+                   LEFT JOIN tender_feedback f ON f.tender_id = t.id WHERE t.id = %s""".format(SCHOOL_SQL=SCHOOL_SQL),
+                (tender_id,)).fetchone()
             if t is None:
                 return None
             cls = c.execute(
@@ -319,7 +333,8 @@ class Dashboard:
             events = c.execute("SELECT occurred_at, event_type, note FROM tender_events WHERE tender_id = %s "
                                "ORDER BY occurred_at DESC LIMIT 20", (tender_id,)).fetchall()
         (title, descr, authority, cf, status, deadline, verified, part, part_url, value, cpv, region, province,
-         municipality, cat, score, note, src, dests, published, notice, decision, by) = t
+         municipality, cat, score, note, src, dests, published, notice, decision, by, school) = t
+        school, guessed = school_label(school, title, descr)
         now = self.now()
 
         def row(label, val):
@@ -330,6 +345,9 @@ class Dashboard:
                                                          f'target="_blank">{e(link[:80])}</a>' if link else "")
         srcl = _safe_url(src)
         info = "".join([
+            row("Istituto", f"<b>{e(school)}</b>" + (" <span class='meta'>(dal testo dell'avviso)</span>"
+                                                     if guessed else "") if school else
+                "<span class='meta'>non indicato nell'avviso</span>"),
             row("Stazione appaltante", e(authority) + (f" (CF {e(cf)})" if cf else "")),
             row("Luogo", e(", ".join(x for x in (municipality, province, REGIONS.get(region or "", "")) if x) or "—")),
             row("Tipo", e(CATEGORIES.get(cat or "", cat or "—"))),
@@ -381,7 +399,8 @@ class Dashboard:
                   f'<button class="discard" type="submit" name="decisione" value="scartata">Scarta</button></form>')
         body = f"""<p><a href="/">← Torna all'elenco</a></p>
 <div class="card" style="grid-template-columns:64px 1fr"><div class="score {_score_class(score)}">{score if score is not None else "–"}</div>
-<div><div class="title">{e(title)}</div><div class="meta">{e(note or "")}</div></div></div>
+<div><div class="title">{e(title)}</div><div class="school">{_school_html(school, guessed, authority)}</div>
+<div class="meta">{e(note or "")}</div></div></div>
 <section><h2>Decisione</h2>{fb}</section>
 <section><h2>Dati della gara</h2><table>{info}</table>
 {f'<p class="meta" style="margin-top:10px">{e(descr[:1500])}</p>' if descr and descr != title else ''}</section>
