@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterator
 from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
 
 from t85.connectors.common import PILOT_REGIONS, cpv_code_for, load_yaml, now_iso, raw_hash
 from t85.http import PoliteClient
@@ -25,6 +26,17 @@ NOTICE_TYPES = {
 
 class SchemaChanged(Exception):
     """La struttura della risposta non corrisponde a quella attesa."""
+
+
+ROME = ZoneInfo("Europe/Rome")
+
+
+def _local(value):
+    """ANAC scrive l'ora italiana con il suffisso Z (es. 23:59Z = 23:59 a Roma): si reinterpreta in ora italiana."""
+    dt = parse_iso(value)
+    if dt is not None and dt.utcoffset() is not None and dt.utcoffset().total_seconds() == 0:
+        dt = dt.replace(tzinfo=ROME)
+    return dt
 
 
 def build_url(prefix: str, start: datetime, end: datetime, page: int, page_size: int = 100) -> str:
@@ -66,7 +78,7 @@ def parse_item(item: dict, page_url: str) -> dict | None:
         cpv = cpv_code_for(it.get("cpv"))
         if cpv:
             cpvs.append(cpv)
-        dl = parse_iso(it.get("termine_ricezione") or it.get("termine_invito"))
+        dl = _local(it.get("termine_ricezione") or it.get("termine_invito"))
         if dl:
             deadlines.append(dl)
         if it.get("luogo_istat"):
@@ -82,7 +94,7 @@ def parse_item(item: dict, page_url: str) -> dict | None:
             "cpv_code": cpv,
         })
 
-    deadline = parse_iso(item.get("dataScadenza")) or (min(deadlines) if deadlines else None)
+    deadline = _local(item.get("dataScadenza")) or (min(deadlines) if deadlines else None)
     link = fields_b.get("documenti_di_gara_link") or next(
         (it.get("documenti_di_gara_link") for it in items if it.get("documenti_di_gara_link")), None)
     host = urlsplit(link).netloc if link else ""

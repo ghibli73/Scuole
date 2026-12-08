@@ -45,3 +45,24 @@ audience_signals: ["alunni", "alunne", "studenti", "studentesse", "allievi", "cl
 # Segnale che si tratta di un ordinativo su Accordo Quadro Consip (non partecipabile da T85).
 consip_aq_signals: ["accordo quadro consip", "adesione all'accordo quadro", "ordinativo di fornitura",
                     "aq viaggi di istruzione", "appalto specifico aq"]
+# Voci degli albi delle scuole (FASE 7, prova generale 2026-12-08). Un albo pubblica molti atti che citano
+# viaggi o Erasmus ma non chiedono offerte: si tiene una voce solo se ha un segno di procedura di acquisto
+# e nessun segno di atto interno.
+school_procurement_signals: ["avviso", "indagine di mercato", "manifestazione di interesse", "manifestazioni di interesse",
+                             "richiesta di preventivo", "richiesta di preventivi", "richiesta preventivo",
+                             "richiesta preventivi", "richiesta di offerta", "richiesta offerta", "preventivi",
+                             "lettera di invito", "invito a presentare", "bando di gara", "gara", "procedura",
+                             "rdo", "trattativa diretta", "affidamento", "decisione a contrarre",
+                             "determina a contrarre", "determina di avvio", "determina avvio", "offerte", "offerta",
+                             "capitolato", "cig", "noleggio"]
+school_entry_exclusions: ["rimborso", "rimborsi", "anticipo fondi", "anticipo", "assunzione in bilancio",
+                          "variazione di bilancio", "nomina", "referente", "regolamento", "modello", "modulistica",
+                          "relazione finale", "sollecito", "versamento", "versamenti", "pagamento", "pagamenti",
+                          "quota di partecipazione", "quote di partecipazione", "sospensione", "annullamento",
+                          "annullato", "annullata", "rinvio", "bando di selezione", "selezione alunni",
+                          "selezione studenti", "selezione partecipanti", "selezione corsisti", "corsisti",
+                          "graduatoria", "buono d'ordine", "buono ordine", "liquidazione", "incarico", "incarichi",
+                          "esperto", "esperti", "tutor", "conferimento", "circolare", "comunicazione alle famiglie",
+                          "informativa", "privacy", "il progetto", "erasmus days", "le nostre esperienze",
+                          "esperienze", "diario di bordo", "galleria", "fotografie", "acquisto magliette",
+                          "acquisto software", "aggiudicazione", "esito", "decreto di aggiudicazione"]

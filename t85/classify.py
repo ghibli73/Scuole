@@ -5,14 +5,16 @@ Stessi dati in ingresso = stessa classificazione. Nessun modello linguistico: i 
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from datetime import date
 from functools import lru_cache
 
 from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-e"
+RULESET_VERSION = "2026.12-f"
 
 # Ordine di preferenza quando il testo contiene piu categorie (priorita del committente: prima i soggiorni
 # linguistici, poi Erasmus e mobilita, poi i viaggi di istruzione; i servizi per ultimi).
@@ -134,3 +136,57 @@ def classify(tender: dict) -> Classification:
     if dests:
         reasons.append(f"destinazioni: {', '.join(dests)}")
     return Classification(category, True, confidence, reasons, consip_aq, dests)
+
+
+_MONTHS = {m: i for i, m in enumerate(["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
+                                        "agosto", "settembre", "ottobre", "novembre", "dicembre"], start=1)}
+_MONTH_YEAR = re.compile(r"\b(" + "|".join(_MONTHS) + r")\s+(20\d\d)\b", re.I)
+_YEAR_PAIR = re.compile(r"\b(20\d\d)\s*[/\-–]\s*(20\d\d|\d\d)\b")
+_YEAR = re.compile(r"\b(20\d\d)\b")
+
+
+@lru_cache
+def _school_lists():
+    kw = load_yaml("search/keywords.yaml")
+    return ([norm_text(t) for t in kw.get("school_procurement_signals", [])],
+            [norm_text(t) for t in kw.get("school_entry_exclusions", [])])
+
+
+def _past_reference(text: str, today: date) -> str | None:
+    """Anno o mese citato nel titolo gia passato (es. "Erasmus 2019-2022", "Malaga 8-14 marzo 2026")."""
+    sy_start = today.year if today.month >= 9 else today.year - 1   # anno scolastico in corso
+    years: list[int] = []
+    rest = text
+    for m in _YEAR_PAIR.finditer(text):
+        a = int(m.group(1))
+        b = int(m.group(2)) if len(m.group(2)) == 4 else 2000 + int(m.group(2))
+        years.append(a if b == a + 1 else b)   # anno scolastico: conta l'inizio; intervallo: la fine
+        rest = rest.replace(m.group(0), " ")
+    years += [int(y) for y in _YEAR.findall(rest)]
+    if not years:
+        return None
+    if max(years) < sy_start:
+        return f"riferito al {max(years)}, anno gia passato"
+    months = [(int(y), _MONTHS[mo.lower()]) for mo, y in _MONTH_YEAR.findall(text)]
+    if months and max(years) <= max(y for y, _ in months) and max(months) < (today.year, today.month):
+        y, mo = max(months)
+        return f"riferito a {[k for k, v in _MONTHS.items() if v == mo][0]} {y}, gia passato"
+    return None
+
+
+def school_entry_problem(title: str | None, description: str | None, today: date,
+                         has_deadline: bool = False) -> str | None:
+    """Per le voci degli albi delle scuole: motivo per cui la voce non e una richiesta di offerte, oppure None.
+    Una scadenza per le offerte letta dal documento vale come segno di procedura."""
+    head = norm_text(title)
+    full = norm_text(f"{title or ''} {description or ''}")
+    signals, exclusions = _school_lists()
+    for term in exclusions:
+        if _has(head, term):
+            return f"atto interno o informativo ('{term}'), non una richiesta di offerte"
+    past = _past_reference(title or "", today)
+    if past:
+        return past
+    if not has_deadline and not any(_has(full, s) for s in signals):
+        return "nessun segno di procedura di acquisto (avviso, preventivi, affidamento...): pagina informativa"
+    return None

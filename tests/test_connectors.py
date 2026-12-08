@@ -83,7 +83,7 @@ def test_pvl_parse_bando_mepa():
     assert c["notice_type"] == "bando"
     assert c["authority"]["fiscal_code"] == "83006860155"
     assert c["participation"] == "mepa"
-    assert c["deadline_at"].startswith("2027-01-04T23:59")
+    assert c["deadline_at"] == "2027-01-04T23:59:00+01:00"   # ANAC: ora italiana con suffisso Z
     assert c["deadline_structured"] is True
     assert c["estimated_value"] == 26550.0
     assert c["cpv_codes"] == ["63516000"]

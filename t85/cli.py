@@ -236,7 +236,7 @@ def cmd_tenders(args) -> None:
         f"""SELECT t.commercial_score, t.status::text, t.deadline_at AT TIME ZONE 'Europe/Rome', t.region::text,
                    t.category::text, t.title, a.name, t.relevance_note
             FROM tenders t JOIN authorities a ON a.id = t.authority_id WHERE {where}
-            ORDER BY t.commercial_score DESC NULLS LAST, t.deadline_at LIMIT 100""").fetchall()
+            ORDER BY t.commercial_score DESC NULLS LAST, t.deadline_at LIMIT %s""", (args.limit,)).fetchall()
     for sc, st, dl, reg, cat, title, auth, note in rows:
         dls = f"{dl:%d/%m/%Y %H:%M}" if dl else "scadenza ?"
         print(f"{sc if sc is not None else '-':>3} {st:13} {dls:16} {reg or '-':3} {cat or '-':18} "
@@ -348,6 +348,7 @@ def main(argv=None) -> None:
     tl = sub.add_parser("tenders", help="procedure attive per punteggio")
     tl.add_argument("--all", action="store_true", help="anche quelle non pertinenti")
     tl.add_argument("--why", action="store_true", help="mostra il motivo della classificazione")
+    tl.add_argument("--limit", type=int, default=100)
     tl.set_defaults(fn=cmd_tenders)
     db_ = sub.add_parser("dashboard", help="dashboard web locale")
     db_.add_argument("--host", default="127.0.0.1")
