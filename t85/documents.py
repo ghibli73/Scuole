@@ -64,7 +64,15 @@ def looks_scanned(content_size: int, pages: list[str]) -> bool:
 
 # -- testo ------------------------------------------------------------------
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f]")
+
+
 def extract_pages(content: bytes, mime: str | None, url: str) -> list[str]:
+    """Testo per pagina, senza caratteri di controllo (PostgreSQL rifiuta NUL nei testi)."""
+    return [_CONTROL.sub(" ", p) for p in _extract_pages(content, mime, url)]
+
+
+def _extract_pages(content: bytes, mime: str | None, url: str) -> list[str]:
     """Restituisce il testo per pagina. Solo PDF e HTML; altri formati -> ValueError."""
     kind = (mime or "").split(";")[0].strip().lower()
     low = url.lower()

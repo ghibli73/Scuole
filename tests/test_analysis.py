@@ -389,6 +389,7 @@ def test_schools_crawl_udine_first_and_access_refusals(aconn, monkeypatch):
         return httpx.Response(200, text="<html><body>home</body></html>", headers={"content-type": "text/html"})
     _patch_client(monkeypatch, handler)
     monkeypatch.setattr(jobs_mod, "DISCOVER_PER_RUN", 10)
+    monkeypatch.setattr(jobs_mod, "SCHOOLS_WORKERS", 1)
     run = FakeRun()
     run.count = lambda a: None
     jobs_mod.job_schools(aconn, run, {})
@@ -467,3 +468,62 @@ def test_schools_crawl_parallel_one_thread_per_site(aconn, db_dsn, monkeypatch):
     st = dict(aconn.execute("SELECT mechanographic_code, crawl_allowed FROM schools").fetchall())
     assert st["UDIC000005"] is False and sum(v is True for v in st.values()) == 5
     assert any("rifiuta" in e for e in run.errors)
+
+
+def test_school_entry_problems_from_dress_rehearsal():
+    from datetime import date
+
+    from t85.classify import school_entry_problem as problem
+    today = date(2026, 12, 8)
+    bad = ["ERASMUS 2019-2022", "Erasmus + Malaga 8-14 marzo 2026", "Mobilita Erasmus+ a Monaco 19-24 marzo 2023",
+           "Determina di anticipo fondi ai docenti coinvolti nella mobilita", "BUONO D'ORDINE N 188 BIGLIETTI AEREI",
+           "Il progetto Erasmus+", "Erasmus plus", "Bando di selezione docenti Erasmus",
+           "Avviso indagine di mercato viaggio di istruzione a.s. 2025/2026", "Rimborso quote viaggio ai genitori"]
+    good = ["Decisione a contrarre per l'affidamento diretto, soggiorno linguistico a.s. 2026/2027",
+            "Richiesta preventivi viaggio di istruzione Vienna marzo 2027",
+            "Determina di Avvio Viaggio di Istruzione a Vienna classi terze",
+            "Noleggio pullman con conducente per le uscite didattiche"]
+    assert all(problem(t, None, today) for t in bad), [t for t in bad if not problem(t, None, today)]
+    assert not any(problem(t, None, today) for t in good)
+    assert problem("Viaggio a Roma", None, today) and not problem("Viaggio a Roma", None, today, has_deadline=True)
+
+
+def test_school_entries_same_title_deduplicated_and_info_pages_excluded(aconn, monkeypatch):
+    a = _insert(aconn, "g1", "Decisione a contrarre affidamento mobilita Erasmus Siviglia")
+    b = _insert(aconn, "g2", "ERRATA CORRIGE Decisione a contrarre affidamento mobilita Erasmus Siviglia")
+    info = _insert(aconn, "g3", "Erasmus plus a Siviglia")
+    aconn.execute("UPDATE tenders SET authority_id = (SELECT authority_id FROM tenders WHERE id = %s)", (a,))
+    monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    rel = dict(aconn.execute("SELECT id, is_relevant FROM tenders").fetchall())
+    assert rel[a] is True and rel[b] is False and rel[info] is False
+
+
+def test_pdf_text_with_nul_is_cleaned_and_bad_document_does_not_stop_others(aconn, monkeypatch):
+    from t85 import documents as docs
+    monkeypatch.setattr(docs, "_extract_pages", lambda c, m, u: ["Offerte entro il 20/01/2027\x00 ore 12:00"])
+    assert "\x00" not in docs.extract_pages(b"x", "application/pdf", "x.pdf")[0]
+    t1 = _insert(aconn, "n1", "Richiesta di preventivo viaggio di istruzione a Roma")
+    t2 = _insert(aconn, "n2", "Richiesta di preventivo viaggio di istruzione a Napoli")
+    for tid, u in ((t1, "https://a.example.it/1.pdf"), (t2, "https://b.example.it/2.pdf")):
+        aconn.execute("INSERT INTO documents (tender_id, kind, source_url) VALUES (%s, 'lettera_invito', %s)", (tid, u))
+
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"%PDF-x", headers={"content-type": "application/pdf"})
+    _patch_client(monkeypatch, handler)
+    from t85.writer import AnalysisWriter
+    real = AnalysisWriter.apply_document
+
+    def flaky(self, doc_id, **kw):
+        if kw["text"] and "Roma" in self.conn.execute(
+                "SELECT t.title FROM documents d JOIN tenders t ON t.id = d.tender_id WHERE d.id = %s",
+                (doc_id,)).fetchone()[0]:
+            raise ValueError("documento difettoso")
+        return real(self, doc_id, **kw)
+    monkeypatch.setattr(AnalysisWriter, "apply_document", flaky)
+    run = FakeRun()
+    jobs_mod.job_documents(aconn, run, {})
+    st = dict(aconn.execute("SELECT source_url, extraction_status FROM documents").fetchall())
+    assert st["https://a.example.it/1.pdf"] == "skipped" and st["https://b.example.it/2.pdf"] == "ok"

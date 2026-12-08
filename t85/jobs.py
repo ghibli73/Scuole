@@ -33,8 +33,8 @@ REGIONAL_PROBES = {
     "eappalti_fvg": "https://eappalti.regione.fvg.it/esop/guest/go/public/opportunity/current",
     "mepa_vetrina": "https://www.acquistinretepa.it/publicservices/vetrineservices/getAltriBandiRdoAperte",
 }
-SCHOOLS_PER_RUN = int(os.environ.get("T85_SCHOOLS_PER_RUN", "400"))
-DISCOVER_PER_RUN = int(os.environ.get("T85_DISCOVER_PER_RUN", "300"))
+SCHOOLS_PER_RUN = int(os.environ.get("T85_SCHOOLS_PER_RUN", "3000"))   # tutti gli albi leggibili (~1.000)
+DISCOVER_PER_RUN = int(os.environ.get("T85_DISCOVER_PER_RUN", "1000"))
 BACKUP_DIR = Path(os.environ.get("T85_BACKUP_DIR", "/backups"))
 BACKUP_KEEP = int(os.environ.get("T85_BACKUP_KEEP", "14"))
 
@@ -144,7 +144,7 @@ def _school_access_failure(conn, sid: int, code: str, exc: Exception, run) -> No
     run.error(f"{code}: {note}")
 
 
-SCHOOLS_WORKERS = int(os.environ.get("T85_SCHOOLS_WORKERS", "1"))
+SCHOOLS_WORKERS = int(os.environ.get("T85_SCHOOLS_WORKERS", "8"))   # siti diversi in parallelo
 SCHOOLS_PROGRESS_EVERY = 100
 
 
@@ -418,10 +418,16 @@ def job_documents(conn, run, state) -> dict:
                                        "da leggere a mano (OCR non disponibile)", retry=False)
             continue
         text = "\n\f".join(pages)
-        fields = docs.analyze(pages)
-        conflicts = aw.apply_document(doc_id, mime=resp.headers.get("content-type"), size=len(content),
-                                      sha256=hashlib.sha256(content).hexdigest(), text=text, fields=fields,
-                                      run_id=run.id)
+        try:
+            fields = docs.analyze(pages)
+            conflicts = aw.apply_document(doc_id, mime=resp.headers.get("content-type"), size=len(content),
+                                          sha256=hashlib.sha256(content).hexdigest(), text=text, fields=fields,
+                                          run_id=run.id)
+        except Exception as exc:  # noqa: BLE001 – un documento difettoso non ferma gli altri
+            aw.record_document_failure(doc_id, "skipped", f"analisi non riuscita: {type(exc).__name__}: {exc}"[:500],
+                                       retry=False)
+            run.error(f"{url}: {type(exc).__name__}")
+            continue
         run.items_updated += 1
         for i, msg in enumerate(conflicts):
             raise_alert(conn, "rettifica", "warning", msg, f"doc_conflict:{doc_id}:{i}",
@@ -432,7 +438,7 @@ def job_documents(conn, run, state) -> dict:
 def job_classify(conn, run, state) -> dict:
     """A7: classificazione e punteggio di tutte le procedure attive, poi promozione e nuove opportunita."""
     from t85 import scoring
-    from t85.classify import RULESET_VERSION, classify
+    from t85.classify import RULESET_VERSION, classify, school_entry_problem
     from t85.writer import AnalysisWriter
 
     aw = AnalysisWriter(conn)
@@ -467,7 +473,20 @@ def job_classify(conn, run, state) -> dict:
             elif LISTING_URL_RE.search(urlsplit(t["source_url"] or "").path):
                 c.is_relevant = False
                 c.reasons = c.reasons + ["pagina-elenco del sito, non un singolo avviso"]
+            else:
+                problem = school_entry_problem(t["title"], t["description"], now.astimezone(ROME).date(),
+                                               has_deadline=t["deadline_at"] is not None)
+                if problem:
+                    c.is_relevant = False
+                    c.reasons = c.reasons + [problem]
         results.append((t, c))
+
+    # Stessa scuola, stesso oggetto (es. "decisione a contrarre" ripubblicata o con errata corrige): una sola scheda.
+    same_entry: dict[tuple, list] = {}
+    for t, c in results:
+        if c.is_relevant and t["source_code"] == "school_portals":
+            title = re.sub(r"\b(errata corrige|rettifica|aggiornamento|integrazione)\b", " ", norm_text(t["title"]))
+            same_entry.setdefault((t["authority_id"], " ".join(title.split())[:120]), []).append((t, c))
 
     # Duplicati tra fonti (es. stesso bando su PVL e TED): stessa stazione appaltante e stesso giorno
     # di scadenza (per nome normalizzato: TED non riporta il codice fiscale). Resta la scheda piu completa (aperta, poi scadenza verificata, poi la prima vista).
@@ -477,7 +496,7 @@ def job_classify(conn, run, state) -> dict:
             key = (norm_text(t["authority_name"]), t["deadline_at"].astimezone(ROME).date())
             groups.setdefault(key, []).append((t, c))
     duplicate_of: dict = {}
-    for members in groups.values():
+    for members in list(groups.values()) + list(same_entry.values()):
         if len(members) < 2:
             continue
         members.sort(key=lambda tc: (tc[0]["status"] != "aperta", not tc[0]["deadline_verified"],
@@ -490,8 +509,8 @@ def job_classify(conn, run, state) -> dict:
         dup = duplicate_of.get(t["id"])
         if dup is not None:
             c.is_relevant = False
-            c.reasons = c.reasons + [f"duplicato della scheda '{dup['title'][:80]}' (stessa stazione appaltante "
-                                     "e stessa scadenza)"]
+            c.reasons = c.reasons + [f"duplicato della scheda '{dup['title'][:80]}' (stessa stazione appaltante, "
+                                     "stessa scadenza o stesso oggetto)"]
         s = scoring.score(t, category=c.category, is_relevant=c.is_relevant, consip_aq=c.consip_aq,
                           destinations=c.destinations, has_documents=t["has_documents"], has_cig=t["has_cig"],
                           now=now)
