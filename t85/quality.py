@@ -1,7 +1,11 @@
 """A8: rapporto di qualita del sistema (FASE 7). Solo letture, nessuna scrittura."""
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
+
 from psycopg import Connection
+
+ROME = ZoneInfo("Europe/Rome")
 
 
 def report(conn: Connection) -> dict:
@@ -57,9 +61,9 @@ def as_text(r: dict) -> str:
     lines += ["", "DOCUMENTI " + (", ".join(f"{s}: {n}" for s, n in r["documenti"]) or "nessuno")
               + f"; scadenze lette dai documenti: {r['scadenze_lette_dai_documenti']}"]
     lines += ["", "ULTIMA ESECUZIONE DEI LAVORI"]
-    lines += [f"  {j:22} {s:8} {f:%d/%m %H:%M} letti {seen} nuovi {new} errori {err}" if f else f"  {j:22} {s}"
+    lines += [f"  {j:22} {s:8} {f.astimezone(ROME):%d/%m %H:%M} letti {seen} nuovi {new} errori {err}" if f else f"  {j:22} {s}"
               for j, s, f, seen, new, err in r["ultimi_lavori"]]
     lines += ["", "ALLERTE APERTE " + (", ".join(f"{k}: {n}" for k, n in r["allerte_aperte"]) or "nessuna")]
-    lines += ["", "EMAIL"] + ([f"  {t:%d/%m %H:%M} {s} gare {n} {d or ''}" for t, s, n, d in r["email"]]
+    lines += ["", "EMAIL"] + ([f"  {t.astimezone(ROME):%d/%m %H:%M} {s} gare {n} {d or ''}" for t, s, n, d in r["email"]]
                               or ["  nessun invio"])
     return "\n".join(lines)
