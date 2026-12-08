@@ -10,6 +10,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 from psycopg import Connection
@@ -33,6 +34,7 @@ DISCOVER_PER_RUN = int(os.environ.get("T85_DISCOVER_PER_RUN", "300"))
 BACKUP_DIR = Path(os.environ.get("T85_BACKUP_DIR", "/backups"))
 BACKUP_KEEP = int(os.environ.get("T85_BACKUP_KEEP", "14"))
 
+ROME = ZoneInfo("Europe/Rome")
 JobFn = Callable[[Connection, Run, dict], dict]
 
 
@@ -315,23 +317,49 @@ def job_classify(conn, run, state) -> dict:
                   t.destinations, a.is_school OR t.school_id IS NOT NULL,
                   EXISTS (SELECT 1 FROM t85.documents d WHERE d.tender_id = t.id),
                   EXISTS (SELECT 1 FROM t85.tender_identifiers i WHERE i.tender_id = t.id AND i.scheme = 'CIG')
-                  OR EXISTS (SELECT 1 FROM t85.tender_lots l WHERE l.tender_id = t.id AND l.cig IS NOT NULL)
+                  OR EXISTS (SELECT 1 FROM t85.tender_lots l WHERE l.tender_id = t.id AND l.cig IS NOT NULL),
+                  t.authority_id, t.status::text, t.first_seen_at
            FROM t85.tenders t JOIN t85.authorities a ON a.id = t.authority_id
            WHERE t.status = ANY(%s)""", (list(ACTIVE_STATUSES),)).fetchall()
     now = datetime.now(timezone.utc)
     cols = ("id", "title", "description", "cpv_codes", "notice_type", "participation", "estimated_value",
             "deadline_at", "deadline_verified", "region", "province", "destinations", "is_school_authority",
-            "has_documents", "has_cig")
+            "has_documents", "has_cig", "authority_id", "status", "first_seen_at")
+    results = []
     for row in rows:
         t = dict(zip(cols, row))
         run.items_seen += 1
-        c = classify(t)
+        results.append((t, classify(t)))
+
+    # Duplicati tra fonti (es. stesso bando su PVL e TED): stessa stazione appaltante e stesso giorno
+    # di scadenza. Resta la scheda piu completa (aperta, poi scadenza verificata, poi la prima vista).
+    groups: dict[tuple, list] = {}
+    for t, c in results:
+        if c.is_relevant and t["deadline_at"]:
+            key = (t["authority_id"], t["deadline_at"].astimezone(ROME).date())
+            groups.setdefault(key, []).append((t, c))
+    duplicate_of: dict = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda tc: (tc[0]["status"] != "aperta", not tc[0]["deadline_verified"],
+                                     tc[0]["first_seen_at"]))
+        keep = members[0][0]
+        for t, _ in members[1:]:
+            duplicate_of[t["id"]] = keep
+
+    for t, c in results:
+        dup = duplicate_of.get(t["id"])
+        if dup is not None:
+            c.is_relevant = False
+            c.reasons = c.reasons + [f"duplicato della scheda '{dup['title'][:80]}' (stessa stazione appaltante "
+                                     "e stessa scadenza)"]
         s = scoring.score(t, category=c.category, is_relevant=c.is_relevant, consip_aq=c.consip_aq,
                           destinations=c.destinations, has_documents=t["has_documents"], has_cig=t["has_cig"],
                           now=now)
         out = {"tender_id": str(t["id"]), "classifier": "rules", "ruleset_version": RULESET_VERSION,
                "category": c.category, "is_relevant": c.is_relevant, "confidence": c.confidence,
-               "reasons": c.reasons, "score": s}
+               "reasons": c.reasons, "duplicate_of": str(dup["id"]) if dup else None, "score": s}
         if aw.record_classification(out, destinations=c.destinations, run_id=run.id) == "new_version":
             run.items_updated += 1
     promoted = conn.execute("SELECT t85.promote_verified_tenders()").fetchone()[0]

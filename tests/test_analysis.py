@@ -279,3 +279,28 @@ def test_irrelevant_tender_gets_zero_and_stays_unpromoted(aconn, monkeypatch):
     jobs_mod.job_classify(aconn, FakeRun(), {})
     assert aconn.execute("SELECT status::text, is_relevant, commercial_score FROM tenders WHERE id=%s",
                          (tid,)).fetchone() == ("da_verificare", False, 0)
+
+
+def test_generic_ted_title_with_school_trip_keywords_is_relevant():
+    # caso reale TED (Regione FVG): titolo generico, descrizione con "viaggi di istruzione"
+    c = classify({"title": "Italia – Servizi di agenzie di viaggi e servizi affini",
+                  "description": "Servizi di organizzazione e gestione dei viaggi di istruzione e uscite didattiche",
+                  "cpv_codes": ["63510000"], "is_school_authority": False})
+    assert c.is_relevant and c.category == "viaggio_istruzione"
+
+
+def test_same_tender_from_two_sources_is_marked_duplicate(aconn, monkeypatch):
+    dl = datetime(2027, 1, 25, 11, 0, tzinfo=timezone.utc)
+    first = _insert(aconn, "pvl", "Servizi di gestione dei viaggi di istruzione", deadline=dl, verified=True,
+                    participation="piattaforma_telematica", school=False)
+    second = _insert(aconn, "ted", "Italia – Servizi di agenzie di viaggi: viaggi di istruzione",
+                     deadline=dl + timedelta(hours=-9), verified=True, school=False)
+    aconn.execute("UPDATE tenders SET authority_id = (SELECT authority_id FROM tenders WHERE id = %s) WHERE id = %s",
+                  (first, second))
+    monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    rel = dict(aconn.execute("SELECT id, is_relevant FROM tenders").fetchall())
+    assert rel[first] is True and rel[second] is False
+    note = aconn.execute("SELECT relevance_note FROM tenders WHERE id = %s", (second,)).fetchone()[0]
+    assert "duplicato" in note
+    assert aconn.execute("SELECT count(*) FROM alerts WHERE kind='nuova_opportunita'").fetchone()[0] == 1

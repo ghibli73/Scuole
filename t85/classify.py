@@ -12,13 +12,15 @@ from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-b"
+RULESET_VERSION = "2026.12-c"
 
 # Ordine di preferenza quando il testo contiene piu categorie: il viaggio vero prevale sui servizi.
 CATEGORY_PRIORITY = ["viaggio_istruzione", "stage_linguistico", "soggiorno_studio", "mobilita_erasmus",
                      "pcto_estero", "campo_scuola", "settimana_bianca", "uscita_didattica", "trasporto",
                      "servizi_accessori"]
 SERVICE_ONLY = {"trasporto", "servizi_accessori"}
+# Categorie che per definizione riguardano la scuola: non serve un altro segnale sul destinatario.
+SCHOOL_BY_DEFINITION = {"viaggio_istruzione", "uscita_didattica", "campo_scuola", "pcto_estero", "mobilita_erasmus"}
 
 CPV_CATEGORY = {
     "63516000": "viaggio_istruzione", "63510000": "viaggio_istruzione", "63511000": "viaggio_istruzione",
@@ -119,6 +121,8 @@ def classify(tender: dict) -> Classification:
 
     is_school = bool(tender.get("is_school_authority"))
     signal = next((a for a in audience if _has(t, a)), None)
+    if not signal and set(kw_cats) & SCHOOL_BY_DEFINITION:
+        signal = next(term for cat, term in zip(m.categories, m.terms) if cat in SCHOOL_BY_DEFINITION)
     if not is_school and not signal:
         return Classification("non_pertinente", False, 0.7,
                               reasons + ["non risulta destinato a scuole o studenti"], consip_aq, dests)
