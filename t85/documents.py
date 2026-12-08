@@ -65,6 +65,9 @@ def extract_pages(content: bytes, mime: str | None, url: str) -> list[str]:
         reader = PdfReader(io.BytesIO(content))
         pages = [(p.extract_text() or "") for p in reader.pages[:200]]
         return [re.sub(r"[ \t]+", " ", p) for p in pages]
+    if "xml" in kind and "html" not in kind or low.endswith(".xml") or content.lstrip()[:5] == b"<?xml":
+        soup = BeautifulSoup(content, "lxml-xml")
+        return [re.sub(r"\s+", " ", soup.get_text(" "))]
     if "html" in kind or low.endswith((".htm", ".html")):
         soup = BeautifulSoup(content, "lxml")
         for tag in soup(["script", "style", "noscript"]):

@@ -214,7 +214,7 @@ def job_expiring_72h(conn, run, state) -> dict:
         "SELECT id, title, deadline_at, authority_name FROM t85.v_expiring_72h ORDER BY deadline_at").fetchall()
     for tid, title, deadline, authority in rows:
         run.items_seen += 1
-        local = deadline.astimezone().strftime("%d/%m/%Y %H:%M")
+        local = deadline.astimezone(ROME).strftime("%d/%m/%Y %H:%M")
         raise_alert(conn, "scadenza_72h", "warning", f"Scade il {local}: {title} – {authority}",
                     f"scadenza_72h:{tid}:{deadline.isoformat()}", tender_id=tid, run_id=run.id)
     return {}
@@ -318,13 +318,13 @@ def job_classify(conn, run, state) -> dict:
                   EXISTS (SELECT 1 FROM t85.documents d WHERE d.tender_id = t.id),
                   EXISTS (SELECT 1 FROM t85.tender_identifiers i WHERE i.tender_id = t.id AND i.scheme = 'CIG')
                   OR EXISTS (SELECT 1 FROM t85.tender_lots l WHERE l.tender_id = t.id AND l.cig IS NOT NULL),
-                  t.authority_id, t.status::text, t.first_seen_at
+                  t.authority_id, t.status::text, t.first_seen_at, a.name
            FROM t85.tenders t JOIN t85.authorities a ON a.id = t.authority_id
            WHERE t.status = ANY(%s)""", (list(ACTIVE_STATUSES),)).fetchall()
     now = datetime.now(timezone.utc)
     cols = ("id", "title", "description", "cpv_codes", "notice_type", "participation", "estimated_value",
             "deadline_at", "deadline_verified", "region", "province", "destinations", "is_school_authority",
-            "has_documents", "has_cig", "authority_id", "status", "first_seen_at")
+            "has_documents", "has_cig", "authority_id", "status", "first_seen_at", "authority_name")
     results = []
     for row in rows:
         t = dict(zip(cols, row))
@@ -332,11 +332,11 @@ def job_classify(conn, run, state) -> dict:
         results.append((t, classify(t)))
 
     # Duplicati tra fonti (es. stesso bando su PVL e TED): stessa stazione appaltante e stesso giorno
-    # di scadenza. Resta la scheda piu completa (aperta, poi scadenza verificata, poi la prima vista).
+    # di scadenza (per nome normalizzato: TED non riporta il codice fiscale). Resta la scheda piu completa (aperta, poi scadenza verificata, poi la prima vista).
     groups: dict[tuple, list] = {}
     for t, c in results:
         if c.is_relevant and t["deadline_at"]:
-            key = (t["authority_id"], t["deadline_at"].astimezone(ROME).date())
+            key = (norm_text(t["authority_name"]), t["deadline_at"].astimezone(ROME).date())
             groups.setdefault(key, []).append((t, c))
     duplicate_of: dict = {}
     for members in groups.values():
@@ -367,7 +367,7 @@ def job_classify(conn, run, state) -> dict:
         """SELECT id, title, authority_name, deadline_at, score_total FROM t85.v_operational_tenders
            ORDER BY deadline_at""").fetchall()
     for tid, title, authority, deadline, score_total in new:
-        local = deadline.astimezone().strftime("%d/%m/%Y %H:%M")
+        local = deadline.astimezone(ROME).strftime("%d/%m/%Y %H:%M")
         if raise_alert(conn, "nuova_opportunita", "info",
                        f"Nuova gara ({score_total or 0}/100), scade il {local}: {title} – {authority}",
                        f"nuova:{tid}", tender_id=tid, run_id=run.id):

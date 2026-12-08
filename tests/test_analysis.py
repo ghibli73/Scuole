@@ -295,8 +295,8 @@ def test_same_tender_from_two_sources_is_marked_duplicate(aconn, monkeypatch):
                     participation="piattaforma_telematica", school=False)
     second = _insert(aconn, "ted", "Italia – Servizi di agenzie di viaggi: viaggi di istruzione",
                      deadline=dl + timedelta(hours=-9), verified=True, school=False)
-    aconn.execute("UPDATE tenders SET authority_id = (SELECT authority_id FROM tenders WHERE id = %s) WHERE id = %s",
-                  (first, second))
+    # TED non ha il codice fiscale: due righe di stazione appaltante con lo stesso nome
+    aconn.execute("UPDATE authorities SET name = 'REGIONE AUTONOMA FRIULI VENEZIA GIULIA'")
     monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
     jobs_mod.job_classify(aconn, FakeRun(), {})
     rel = dict(aconn.execute("SELECT id, is_relevant FROM tenders").fetchall())
@@ -304,3 +304,15 @@ def test_same_tender_from_two_sources_is_marked_duplicate(aconn, monkeypatch):
     note = aconn.execute("SELECT relevance_note FROM tenders WHERE id = %s", (second,)).fetchone()[0]
     assert "duplicato" in note
     assert aconn.execute("SELECT count(*) FROM alerts WHERE kind='nuova_opportunita'").fetchone()[0] == 1
+
+
+def test_ted_date_with_offset_is_start_of_day():
+    from t85.connectors.ted import _date_iso
+    assert _date_iso("2027-01-25+01:00") == "2027-01-25T00:00:00+01:00"
+    assert _date_iso("2027-01-20T12:00:00+01:00") == "2027-01-20T12:00:00+01:00"
+
+
+def test_xml_document_uses_xml_parser():
+    pages = documents.extract_pages(b"<?xml version='1.0'?><avviso><testo>CIG Z1A2B3C4D5</testo></avviso>",
+                                    "application/xml", "https://x/a.xml")
+    assert documents.analyze(pages)["cig"]["value"] == "Z1A2B3C4D5"

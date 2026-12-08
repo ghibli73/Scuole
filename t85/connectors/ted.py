@@ -7,6 +7,8 @@ dall'ambiente di sviluppo): il parser accetta stringhe, liste e oggetti per ling
 """
 from __future__ import annotations
 
+import re
+
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
@@ -66,6 +68,12 @@ def _date_iso(value: Any) -> str | None:
     text = _first_text(value)
     if not text:
         return None
+    # eForms: data senza ora ma con fuso ("2027-01-25+01:00"). fromisoformat la leggerebbe come ore 01:00:
+    # si usa l'inizio del giorno nel fuso indicato (scelta prudente: non fa perdere la scadenza).
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})(Z|[+-]\d{2}:\d{2})?", text.strip())
+    if m:
+        tz = m.group(2) or "+00:00"
+        text = f"{m.group(1)}T00:00:00{'+00:00' if tz == 'Z' else tz}"
     try:
         d = parse_iso(text)
     except ValueError:
