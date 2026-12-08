@@ -1,0 +1,176 @@
+"""FASE 6: dashboard web locale ed email giornaliera."""
+import hashlib
+import io
+from datetime import datetime, timedelta, timezone
+from wsgiref.util import setup_testing_defaults
+
+import psycopg
+import pytest
+
+from t85.notify import MailConfig, collect, daily_digest, render
+from t85.web import Dashboard
+
+NOW = datetime.now(timezone.utc)
+
+
+@pytest.fixture()
+def aconn(db_dsn):
+    with psycopg.connect(db_dsn, autocommit=True) as c:
+        c.execute("SET search_path = t85, public")
+        yield c
+        c.execute("TRUNCATE tenders, authorities, alerts, monitoring_runs, notifications_sent CASCADE")
+
+
+def _tender(conn, key, title, *, score=80, status="aperta", relevant=True, days=20, region="FVG"):
+    src = conn.execute("SELECT id FROM sources WHERE code='anac_pvl'").fetchone()[0]
+    a = conn.execute("INSERT INTO authorities (name, is_school) VALUES (%s, true) RETURNING id",
+                     (f"IC {key}",)).fetchone()[0]
+    return conn.execute(
+        """INSERT INTO tenders (fingerprint, title, authority_id, notice_type, status, deadline_at, deadline_verified,
+               participation, is_relevant, commercial_score, category, region, province, primary_source_id,
+               primary_source_url, last_verified_at)
+           VALUES (%s, %s, %s, 'indagine_mercato', %s, %s, true, 'mepa', %s, %s, 'stage_linguistico', %s, 'UD',
+                   %s, 'https://example.org/avviso', now()) RETURNING id""",
+        (hashlib.sha256(key.encode()).hexdigest(), title, a, status, NOW + timedelta(days=days), relevant, score,
+         region, src)).fetchone()[0]
+
+
+def call(app, method, path, body=b"", headers=None):
+    env = {"REQUEST_METHOD": method, "PATH_INFO": path.split("?")[0],
+           "QUERY_STRING": path.split("?")[1] if "?" in path else "", "wsgi.input": io.BytesIO(body),
+           "CONTENT_LENGTH": str(len(body)), "HTTP_HOST": "localhost:8085"}
+    env.update(headers or {})
+    setup_testing_defaults(env)
+    out = {}
+
+    def start(status, hdrs):
+        out["status"], out["headers"] = status, dict(hdrs)
+    data = b"".join(app(env, start))
+    return out["status"], out["headers"], data.decode("utf-8")
+
+
+def test_list_sorted_by_score_and_escaped(aconn, db_dsn):
+    _tender(aconn, "a", "Stage linguistico a Malta", score=91)
+    _tender(aconn, "b", "Viaggio <script>alert(1)</script>", score=55)
+    _tender(aconn, "c", "Scuolabus", relevant=False)
+    status, headers, page = call(Dashboard(db_dsn), "GET", "/")
+    assert status.startswith("200") and "Content-Security-Policy" in headers
+    assert page.index("Stage linguistico a Malta") < page.index("Viaggio &lt;script&gt;")
+    assert "<script>" not in page and "Scuolabus" not in page
+    assert "Aperte (2)" in page
+
+
+def test_region_filter_and_views(aconn, db_dsn):
+    _tender(aconn, "a", "Gara FVG", region="FVG")
+    _tender(aconn, "b", "Gara Veneto", region="VEN")
+    _tender(aconn, "c", "Gara incompleta", status="da_verificare")
+    page = call(Dashboard(db_dsn), "GET", "/?vista=aperte&regione=VEN")[2]
+    assert "Gara Veneto" in page and "Gara FVG" not in page
+    page = call(Dashboard(db_dsn), "GET", "/?vista=da_verificare")[2]
+    assert "Gara incompleta" in page and "Gara FVG" not in page
+
+
+def test_follow_and_discard(aconn, db_dsn):
+    t1 = _tender(aconn, "a", "Da seguire")
+    t2 = _tender(aconn, "b", "Da scartare")
+    app = Dashboard(db_dsn)
+    origin = {"HTTP_ORIGIN": "http://localhost:8085", "CONTENT_TYPE": "application/x-www-form-urlencoded"}
+    st, hd, _ = call(app, "POST", f"/gara/{t1}/decisione", b"decisione=seguo&nome=Anna&torna=/", origin)
+    assert st.startswith("303") and hd["Location"] == "/"
+    call(app, "POST", f"/gara/{t2}/decisione", b"decisione=scartata&torna=//evil.example", origin)
+    page = call(app, "GET", "/")[2]
+    assert "La segue Anna" in page and "Da scartare" not in page
+    assert "Da scartare" in call(app, "GET", "/?vista=scartate")[2]
+    assert "Da seguire" in call(app, "GET", "/?vista=seguite")[2]
+    call(app, "POST", f"/gara/{t2}/decisione", b"decisione=annulla", origin)
+    assert "Da scartare" in call(app, "GET", "/")[2]
+
+
+def test_post_without_same_origin_is_refused(aconn, db_dsn):
+    t1 = _tender(aconn, "a", "Gara")
+    st, _, _ = call(Dashboard(db_dsn), "POST", f"/gara/{t1}/decisione", b"decisione=scartata",
+                    {"HTTP_ORIGIN": "https://sito-esterno.example"})
+    assert st.startswith("403")
+    assert aconn.execute("SELECT count(*) FROM tender_feedback").fetchone()[0] == 0
+
+
+def test_detail_page_shows_score_and_citations(aconn, db_dsn):
+    t = _tender(aconn, "a", "Stage linguistico a Dublino")
+    aconn.execute(
+        """INSERT INTO classifications (tender_id, version, classifier, ruleset_version, category, is_relevant,
+               confidence, reasons, score_relevance, score_value, score_t85_fit, score_time, score_completeness,
+               score_proximity, score_explanation)
+           VALUES (%s, 1, 'rules', 'x', 'stage_linguistico', true, 0.95, '[]', 30, 12, 20, 15, 8, 5,
+                   '{"t85_fit": ["mete dei soggiorni linguistici (Irlanda): +8"]}')""", (t,))
+    aconn.execute("""INSERT INTO documents (tender_id, kind, source_url, extraction_status, analysis)
+                     VALUES (%s, 'lettera_invito', 'javascript:alert(1)', 'ok',
+                     '{"fields": {"deadline_at": {"value": "2027-01-20", "quote": "entro il <b>20/01/2027</b>",
+                     "page": 2}}}')""", (t,))
+    st, _, page = call(Dashboard(db_dsn), "GET", f"/gara/{t}")
+    assert st.startswith("200")
+    assert "Irlanda" in page and "pag. 2" in page and "&lt;b&gt;20/01/2027" in page
+    assert 'href="javascript' not in page
+    assert call(Dashboard(db_dsn), "GET", "/gara/00000000-0000-0000-0000-000000000000")[0].startswith("404")
+
+
+# -- email -----------------------------------------------------------------------
+
+class FakeSMTP:
+    sent = []
+
+    def __init__(self, host, port, timeout=None):
+        self.host, self.port = host, port
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def starttls(self, context=None):
+        pass
+
+    def login(self, user, password):
+        assert password == "abcdabcdabcdabcd"
+
+    def send_message(self, msg):
+        FakeSMTP.sent.append(msg)
+
+
+CFG = MailConfig.from_env({"T85_SMTP_USER": "mittente@example.org", "T85_SMTP_PASSWORD": "abcd abcd abcd abcd",
+                           "T85_MAIL_TO": "a@example.org, b@example.org"})
+
+
+def test_mail_config_from_env():
+    assert CFG.host == "smtp.gmail.com" and CFG.port == 587 and CFG.password == "abcdabcdabcdabcd"
+    assert CFG.recipients == ["a@example.org", "b@example.org"]
+    assert MailConfig.from_env({}) is None
+
+
+def test_digest_sends_new_tenders_once(aconn):
+    t = _tender(aconn, "a", "Stage linguistico <Malta>", score=91)
+    soon = _tender(aconn, "b", "Viaggio a Roma", days=1)
+    for tid in (t, soon):
+        aconn.execute("INSERT INTO alerts (kind, severity, tender_id, message, dedup_key) VALUES "
+                      "('nuova_opportunita', 'info', %s, 'x', %s)", (tid, f"nuova:{tid}"))
+    FakeSMTP.sent = []
+    assert daily_digest(aconn, cfg=CFG, smtp_factory=FakeSMTP) == "inviata"
+    msg = FakeSMTP.sent[0]
+    assert "2 nuove gare" in msg["Subject"] and "1 in scadenza" in msg["Subject"]
+    html_part = msg.get_body(("html",)).get_content()
+    assert "&lt;Malta&gt;" in html_part and "<Malta>" not in html_part
+    assert html_part.index("Stage linguistico") < html_part.index("Viaggio a Roma")
+    # secondo invio: niente nuove gare, resta solo la scadenza
+    daily_digest(aconn, cfg=CFG, smtp_factory=FakeSMTP)
+    assert "nessuna nuova gara" in FakeSMTP.sent[1]["Subject"]
+
+
+def test_digest_skipped_without_config_and_excludes_discarded(aconn):
+    t = _tender(aconn, "a", "Scartata")
+    aconn.execute("INSERT INTO alerts (kind, severity, tender_id, message, dedup_key) VALUES "
+                  "('nuova_opportunita', 'info', %s, 'x', 'k')", (t,))
+    aconn.execute("INSERT INTO tender_feedback (tender_id, decision) VALUES (%s, 'scartata')", (t,))
+    assert collect(aconn, None).new == []
+    assert daily_digest(aconn, cfg=None) == "saltata"
+    subject, text, _ = render(collect(aconn, None), "http://localhost:8085", NOW)
+    assert "nessuna nuova gara" in subject and "Nessuna novita" in text

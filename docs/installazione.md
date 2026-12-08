@@ -65,7 +65,32 @@ Su Windows le automazioni girano finche Docker Desktop e acceso. In Docker Deskt
 lasciare attivo "Start Docker Desktop when you sign in to your computer". Il PC deve restare acceso e con
 l'utente connesso; se si spegne, alla riaccensione ogni lavoro mancato viene recuperato una volta.
 
-## 6. Backup
+## 6. Dashboard ed email giornaliera (FASE 6)
+
+```bash
+docker compose up -d --build dashboard   # poi aprire http://localhost:8085 nel browser
+```
+
+La dashboard mostra le gare pertinenti ordinate per punteggio, con filtri per regione e tipo. Le schede
+"Aperte", "Da verificare", "Le seguo" e "Scartate" separano il lavoro; i pulsanti "La seguo" e "Scarta"
+registrano la scelta (con il nome di chi la fa). Il dettaglio di una gara spiega il punteggio e mostra
+le frasi dei documenti da cui vengono scadenza, PEC, importo e destinazioni. La porta e aperta solo su
+questo PC (127.0.0.1).
+
+Email del mattino (lun-sab alle 7:30): nuove gare, gare in scadenza entro 72 ore, novita sulle gare
+seguite. Configurazione nel file `.env` (mai nel repository):
+
+```
+T85_SMTP_USER=indirizzo gmail del mittente
+T85_SMTP_PASSWORD=password per le app di 16 lettere (Account Google > Sicurezza > Password per le app)
+T85_MAIL_TO=uno o piu destinatari separati da virgola
+```
+
+Poi `docker compose up -d worker` per ricaricare la configurazione e
+`docker compose run --rm app notify --test` per un'email di prova; `notify --preview` mostra il
+riepilogo senza inviarlo.
+
+## 7. Backup
 
 Il lavoro `db_backup` salva ogni notte alle 01:00 una copia in `./backups` e conserva le ultime 14.
 Backup manuale:
@@ -82,7 +107,7 @@ docker compose exec -T db pg_restore -U t85_app -d t85 --clean --if-exists < bac
 docker compose start worker
 ```
 
-## 7. Aggiornamento
+## 8. Aggiornamento
 
 ```bash
 git pull

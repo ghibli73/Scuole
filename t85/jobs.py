@@ -380,7 +380,19 @@ def job_classify(conn, run, state) -> dict:
     return {}
 
 
+def job_daily_digest(conn, run, state) -> dict:
+    """Email giornaliera alle colleghe: nuove gare, scadenze 72 ore, novita sulle gare seguite."""
+    from t85.notify import MailConfig, daily_digest
+
+    status = daily_digest(conn, cfg=MailConfig.from_env())
+    run.log.append({"email": status})
+    if status == "inviata":
+        run.items_new += 1
+    return {}
+
+
 JOBS: dict[str, JobFn] = {
+    "daily_digest": job_daily_digest,
     "documents_analyze": job_documents,
     "classify_score": job_classify,
     "anac_pvl_scan": job_anac_pvl,

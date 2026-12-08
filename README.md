@@ -10,8 +10,9 @@ Piattaforma per Turismo 85 che intercetta gare e opportunità pubbliche per viag
 | 2. Progettazione database e architettura | Completata e approvata |
 | 3. Connettori di acquisizione | Completata e verificata dal vivo |
 | 4. Agenti e automazioni | Completata, attiva sul PC |
-| 5. Classificazione, punteggio, analisi documenti | In revisione |
-| 6–8 | Da fare |
+| 5. Classificazione, punteggio, analisi documenti | Completata, attiva sul PC |
+| 6. Dashboard ed email giornaliera | In revisione |
+| 7–8 | Da fare |
 
 ## Contenuto
 

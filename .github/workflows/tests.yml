@@ -40,11 +40,16 @@ jobs:
           docker compose up -d worker
           sleep 20
           docker compose logs worker | tee worker.log
-          grep -q "scheduler avviato con 12 lavori" worker.log
+          grep -q "scheduler avviato con 13 lavori" worker.log
           docker compose run --rm app jobs list
           docker compose run --rm app jobs run deadline_check
           docker compose run --rm app jobs run classify_score
           docker compose run --rm app tenders --all --why
           docker compose run --rm app jobs run db_backup
+          docker compose up -d --build dashboard
+          sleep 5
+          curl -fsS http://127.0.0.1:8085/salute
+          curl -fsS http://127.0.0.1:8085/ | grep -q "Gare per le scuole"
+          docker compose run --rm app notify --preview
           ls -la backups
           docker compose down -v
