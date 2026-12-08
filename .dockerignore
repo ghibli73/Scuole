@@ -1,6 +1,6 @@
 .git
 .env
-backups
+backups/*
 data
 tests
 __pycache__

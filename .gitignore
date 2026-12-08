@@ -4,4 +4,5 @@ __pycache__/
 .venv/
 *.egg-info/
 data/
-backups/
+backups/*
+!backups/.gitkeep

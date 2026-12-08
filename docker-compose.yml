@@ -1,6 +1,6 @@
 # T85 School Tender Intelligence – FASE 3
 # db: PostgreSQL 16; app: comandi della riga di comando (migrazioni, connettori, prova dal vivo).
-# Lo scheduler permanente (worker) si aggiunge in FASE 4.
+# worker: scheduler permanente (A0) con tutti i lavori pianificati; riparte da solo dopo un riavvio.
 services:
   db:
     image: postgres:16
@@ -28,6 +28,21 @@ services:
     volumes:
       - ./backups:/backups
     profiles: ["tools"]
+
+  worker:
+    build: .
+    command: ["worker", "--migrate"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      T85_DATABASE_URL: postgresql://t85_app:${POSTGRES_PASSWORD}@db:5432/t85
+      T85_BACKUP_DIR: /backups
+      TZ: Europe/Rome
+    volumes:
+      - ./backups:/backups
+    stop_grace_period: 60s
 
 volumes:
   pgdata:

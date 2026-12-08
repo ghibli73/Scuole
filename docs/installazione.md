@@ -48,16 +48,42 @@ docker compose run --rm app run ted
 
 Ogni esecuzione stampa visti, nuovi, aggiornati ed errori, e resta registrata in `t85.monitoring_runs`.
 
-## 5. Backup
+## 5. Automazioni permanenti (FASE 4)
 
 ```bash
-docker compose run --rm app backup /backups             # file in ./backups
+docker compose up -d worker            # avvia lo scheduler; riparte da solo dopo un riavvio
+docker compose logs -f worker          # segue l'attivita (Ctrl+C per uscire)
+docker compose run --rm app jobs list  # lavori, prossime esecuzioni, errori, sospensioni
+docker compose run --rm app alerts     # allerte aperte (scadenze 72 ore, anomalie)
+docker compose run --rm app jobs run anac_pvl_scan    # esecuzione manuale di un lavoro
+docker compose run --rm app jobs resume schools_crawl # riattiva un lavoro sospeso
 ```
 
-## 6. Aggiornamento
+Su Windows le automazioni girano finche Docker Desktop e acceso. In Docker Desktop, Settings > General,
+lasciare attivo "Start Docker Desktop when you sign in to your computer". Il PC deve restare acceso e con
+l'utente connesso; se si spegne, alla riaccensione ogni lavoro mancato viene recuperato una volta.
+
+## 6. Backup
+
+Il lavoro `db_backup` salva ogni notte alle 01:00 una copia in `./backups` e conserva le ultime 14.
+Backup manuale:
+
+```bash
+docker compose run --rm app backup /backups
+```
+
+Ripristino (sovrascrive il database):
+
+```bash
+docker compose stop worker
+docker compose exec -T db pg_restore -U t85_app -d t85 --clean --if-exists < backups/NOMEFILE.dump
+docker compose start worker
+```
+
+## 7. Aggiornamento
 
 ```bash
 git pull
-docker compose build app
-docker compose run --rm app migrate
+docker compose build app worker
+docker compose up -d worker      # applica le migrazioni all'avvio
 ```
