@@ -1,0 +1,12 @@
+{
+  "notices": [
+    {"publication-number": "700001-2026", "notice-title": {"ita": "Italia – Servizi di agenzie di viaggio – Viaggi di istruzione"},
+     "buyer-name": {"ita": ["Istituto di prova Udine"]}, "buyer-country": ["ITA"], "place-of-performance": ["ITH42"],
+     "classification-cpv": ["63510000", "63516000"], "deadline-receipt-tender-date-lot": ["2027-01-20T12:00:00+01:00"],
+     "notice-type": "cn-standard", "publication-date": "2026-12-01+01:00", "total-value": 300000,
+     "links": {"html": {"ITA": "https://ted.europa.eu/it/notice/-/detail/700001-2026"}}},
+    {"publication-number": "700002-2026", "notice-title": {"ita": "Servizi di viaggio Roma"},
+     "buyer-name": {"ita": ["Comune di prova"]}, "place-of-performance": ["ITI43"], "classification-cpv": ["63510000"]}
+  ],
+  "totalNoticeCount": 2
+}

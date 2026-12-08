@@ -1,5 +1,6 @@
-# FASE 2: solo il database. I servizi worker (scheduler + agenti) e web (dashboard)
-# si aggiungono nelle FASI 3-6.
+# T85 School Tender Intelligence – FASE 3
+# db: PostgreSQL 16; app: comandi della riga di comando (migrazioni, connettori, prova dal vivo).
+# Lo scheduler permanente (worker) si aggiunge in FASE 4.
 services:
   db:
     image: postgres:16
@@ -10,8 +11,23 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?impostare POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./backups:/backups
     ports:
       - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U t85_app -d t85"]
+      interval: 5s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      T85_DATABASE_URL: postgresql://t85_app:${POSTGRES_PASSWORD}@db:5432/t85
+    volumes:
+      - ./backups:/backups
+    profiles: ["tools"]
+
 volumes:
   pgdata:

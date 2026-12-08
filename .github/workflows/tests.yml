@@ -22,3 +22,18 @@ jobs:
       - run: pytest -q
         env:
           T85_TEST_ADMIN_DSN: postgresql://postgres:postgres@localhost:5432/postgres
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Avvio database e migrazioni con Docker Compose
+        env:
+          POSTGRES_PASSWORD: ci-password
+        run: |
+          docker compose up -d db
+          docker compose run --rm app migrate
+          docker compose run --rm app migrate
+          docker compose run --rm -v "$PWD/tests/fixtures:/fixtures:ro" app load-mim --file /fixtures/mim_sample.csv
+          docker compose run --rm app --help
+          docker compose down -v

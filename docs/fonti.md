@@ -19,7 +19,7 @@ Aggiornato all'8 dicembre 2026. Report completo della FASE 1: documento "T85 Sch
 | Pagina AQ Consip 2919 | Attiva | Solo monitoraggio informativo |
 | Anagrafe scuole MIM | Attiva | IODL 2.0 |
 | Albi e trasparenza scuole | Attiva, per dominio | Robots verificato dominio per dominio; Nuvola consente con Crawl-delay 4 |
-| Sintel Lombardia | Attiva | Ricerca pubblica senza login |
+| Sintel Lombardia | Disattivata (FASE 3) | La pagina pubblica elenca solo le gare di ARIA S.p.A., non delle scuole |
 | Open data ANAC | Disattivata | WAF ha respinto le letture; da riverificare dal server |
 | MePA / acquistinretepa | Disattivata | robots.txt vieta |
 | APPTEL Veneto | Disattivata | robots.txt vieta |
@@ -34,3 +34,10 @@ Aggiornato all'8 dicembre 2026. Report completo della FASE 1: documento "T85 Sch
 | Spaggiari | Da verificare in FASE 3 | robots.txt non leggibile da questo ambiente |
 | Axios | Da verificare in FASE 3 | – |
 | Siti WordPress delle scuole | Da verificare per dominio | Feed RSS dove disponibili |
+
+## Strutture rilevate dal vivo (FASE 3, 8 dicembre 2026)
+
+- **PVL**: `content[]` con `idAvviso`, `idAppalto`, `tipologia` (BANDI, INDAGINI_DI_MERCATO_SOTTO_SOGLIA, RISULTATI, MODIFICHE_CONTRATTUALI), `dataPubblicazione`, `dataScadenza`, `oscurato`; sezioni `SEZ. A - Committente` (`soggetti_sa[].codice_fiscale`, `denominazione_amministrazione`), `SEZ. B - Dati Generali` (`documenti_di_gara_link`, `tipo_procedura_aggiudicazione`), `SEZ. C - Oggetto` (`items[]` con `cig`, `cpv` come descrizione testuale, `valore_complessivo_stimato`, `luogo_istat`, `luogo_nuts`, `termine_ricezione` o `termine_invito`). Le indagini di mercato delle scuole risultano spesso su MePA (`acquistinretepa.it/bandi/negoziata/...`).
+- **Madisoft Nuvola**: bacheca pubblica `https://nuvola.madisoft.it/bacheca-digitale/bacheca/<CODICE>/<n>/IN_PUBBLICAZIONE/0/show` (1 = albo, 3 = trasparenza); tabella con Oggetto, Titolario, Numero registro, Data pubblicazione; dettaglio `/bacheca-digitale/<id>/documento/<CODICE>`.
+- **Siti Drupal "Porte Aperte sul Web"**: albo su `/albo-pretorio` con tabella (numero, protocollo, titolo, periodo di pubblicazione, categoria).
+- **Anagrafe MIM**: tracciato con CODICESCUOLA, CODICEISTITUTORIFERIMENTO, REGIONE, PROVINCIA, DESCRIZIONECOMUNE, SITOWEBSCUOLA, INDIRIZZOEMAILSCUOLA, INDIRIZZOPECSCUOLA (senza codice fiscale).

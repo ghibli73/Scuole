@@ -16,6 +16,8 @@ def db_dsn():
     try:
         admin = psycopg.connect(ADMIN_DSN, autocommit=True)
     except psycopg.OperationalError as exc:  # pragma: no cover
+        if "T85_TEST_ADMIN_DSN" in os.environ:
+            pytest.fail(f"PostgreSQL non raggiungibile: {exc}")
         pytest.skip(f"PostgreSQL non raggiungibile: {exc}")
     admin.execute(f'CREATE DATABASE "{name}"')
     dsn = psycopg.conninfo.make_conninfo(ADMIN_DSN, dbname=name)

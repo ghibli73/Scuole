@@ -1,0 +1,58 @@
+{
+  "content": [
+    {
+      "codiceScheda": "P2_16", "tipologia": "BANDI",
+      "dataPubblicazione": "2026-12-01T07:00:00.005+00:00", "dataScadenza": "2027-01-04T23:59:00.000+00:00",
+      "templates": [{"template": {
+        "metadata": {"link_eform_ted": null, "titolo": null,
+          "descrizione": "PROCEDURA APERTA TELEMATICA IN ASP PER L'ORGANIZZAZIONE DI VIAGGI DI ISTRUZIONE A.S. 2026/2027 - CATEGORIA ARTE, PATRIMONIO, SPETTACOLO E CREATIVITA'"},
+        "sections": [
+          {"name": "SEZ. A - Committente", "fields": {"soggetti_sa": [{"codice_fiscale": "83006860155", "denominazione_amministrazione": "ISTITUTO D'ISTRUZIONE SUPERIORE ETTORE MAJORANA"}]}},
+          {"name": "SEZ. B - Dati Generali", "fields": {"documenti_di_gara_link": "https://www.acquistinretepa.it/bandi/aperta/gara-asp/166e635b309973ed", "accordo_quadro": "Nulla", "sistema_dinamico_acquisizione": "Nessun sistema dinamico di acquisizione", "tipo_procedura_aggiudicazione": "Aperta", "asta_elettronica": "false"}},
+          {"name": "SEZ. C - Oggetto", "items": [
+            {"tipo_oggetto": "lotto", "cig": "BE0D9BB2FA", "natura_principale": "Servizi", "descrizione": "6974519 - lotto 1", "cpv": "Servizi di gestione viaggi", "valore_complessivo_stimato": 8550.0, "documenti_di_gara_link": "https://www.acquistinretepa.it/bandi/aperta/gara-asp/166e635b309973ed", "luogo_istat": "CESANO MADERNO", "asta_elettronica": "false", "criteri_aggiudicazione": "Qualità", "termine_ricezione": "2027-01-04T23:59:00Z", "accordo_quadro": "Nulla", "categorie": [{"codice": "FS", "descrizione": "FORNITURA DI SERVIZI"}]},
+            {"tipo_oggetto": "lotto", "cig": "BE0D9BC3CD", "natura_principale": "Servizi", "descrizione": "6974519 - lotto 2", "cpv": "Servizi di gestione viaggi", "valore_complessivo_stimato": 18000.0, "documenti_di_gara_link": "https://www.acquistinretepa.it/bandi/aperta/gara-asp/166e635b309973ed", "luogo_istat": "CESANO MADERNO", "asta_elettronica": "false", "criteri_aggiudicazione": "Qualità", "termine_ricezione": "2027-01-04T23:59:00Z", "accordo_quadro": "Nulla", "categorie": [{"codice": "FS", "descrizione": "FORNITURA DI SERVIZI"}]}
+          ]}
+        ]}, "lingua": "it"}],
+      "idAvviso": "45995bf3-6898-4906-abc1-6145059b019c", "count": 4.0, "paginationToken": "x", "scoreDetails": null,
+      "oscurato": false, "noteOscuramento": null, "idAppalto": "9acff6be-0d9e-47ec-8994-6fbf073d7d80",
+      "dataPubblicazioneNuovoAvviso": null, "tipoNuovoAvviso": null, "dataPCP": "2026-11-30T17:55:22.000+00:00",
+      "dataCreazione": "2026-11-30T16:55:23.005+00:00", "tipo": "avviso", "attivo": true, "nuovoAvviso": null,
+      "codiceEform": null, "stato": "NON_VERIFICATO", "ambiente": null, "categorie": null
+    },
+    {
+      "codiceScheda": "P7_1_3", "tipologia": "INDAGINI_DI_MERCATO_SOTTO_SOGLIA",
+      "dataPubblicazione": "2026-11-10T07:00:00.962+00:00", "dataScadenza": "2026-11-23T09:00:00.000+00:00",
+      "templates": [{"template": {
+        "metadata": {"link_eform_ted": null, "titolo": null, "descrizione": "Indagine di mercato _ fornitura servizio di trasporto al palazzetto dello sport di Chiari anno solare 2027"},
+        "sections": [
+          {"name": "SEZ. A - Committente", "fields": {"soggetti_sa": [{"codice_fiscale": "82001490174", "denominazione_amministrazione": "ISTITUTO DI ISTRUZIONE SUPERIORE L. EINAUDI"}]}},
+          {"name": "SEZ. B - Dati Generali", "fields": {"documenti_di_gara_link": "https://www.acquistinretepa.it/bandi/negoziata/adi/7e97fdf8a36b9cc2"}},
+          {"name": "SEZ. C - Oggetto", "items": [
+            {"tipo_oggetto": "lotto", "cig": "BDB4D983E6", "natura_principale": "Servizi", "descrizione": "Lotto 1", "cpv": "Noleggio di autobus e pullman con autista", "valore_complessivo_stimato": 65000.0, "documenti_di_gara_link": "https://www.acquistinretepa.it/bandi/negoziata/adi/7e97fdf8a36b9cc2", "luogo_nuts": "Brescia", "luogo_istat": "CHIARI", "termine_invito": "2026-11-23T09:00:00Z", "categorie": [{"codice": "FS", "descrizione": "FORNITURA DI SERVIZI"}]}
+          ]}
+        ]}, "lingua": "it"}],
+      "idAvviso": "25887b1e-d436-4327-8d95-4533944d3a47", "count": 4.0, "oscurato": false,
+      "idAppalto": "030d5433-5e14-40a3-b629-57f950227b35", "tipo": "avviso", "attivo": true, "stato": "NON_VERIFICATO"
+    },
+    {
+      "codiceScheda": "A2_30", "tipologia": "RISULTATI",
+      "dataPubblicazione": "2026-11-20T07:00:00.000+00:00", "dataScadenza": null,
+      "templates": [{"template": {
+        "metadata": {"titolo": null, "descrizione": "Esito viaggio di istruzione a Praga (sintetico)"},
+        "sections": [
+          {"name": "SEZ. A - Committente", "fields": {"soggetti_sa": [{"codice_fiscale": "80011110230", "denominazione_amministrazione": "ISTITUTO TECNICO DI PROVA"}]}},
+          {"name": "SEZ. C - Oggetto", "items": [
+            {"tipo_oggetto": "lotto", "cig": "BZ00000001", "descrizione": "Lotto 1", "cpv": "Servizi di gestione viaggi", "valore_complessivo_stimato": 25800.0, "luogo_nuts": "Verona", "luogo_istat": "VERONA"}
+          ]}
+        ]}}],
+      "idAvviso": "00000000-0000-0000-0000-000000000003", "oscurato": false, "idAppalto": "00000000-0000-0000-0000-0000000000a3"
+    },
+    {
+      "codiceScheda": "P2_16", "tipologia": "BANDI", "dataPubblicazione": "2026-11-20T07:00:00.000+00:00",
+      "templates": [{"template": {"metadata": {}, "sections": []}}],
+      "idAvviso": "00000000-0000-0000-0000-000000000004", "oscurato": true, "idAppalto": null
+    }
+  ],
+  "count": 4.0, "firstPaginationToken": "x", "lastPaginationToken": "x"
+}

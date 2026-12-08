@@ -2,7 +2,7 @@ code: A5
 name: Regional Scout
 role: Monitora le piattaforme regionali e territoriali che consentono l'accesso automatico e propone nuove fonti.
 instructions:
-  - Interroga la ricerca pubblica di Sintel (Lombardia) filtrando per stato Pubblicata.
+  - Sintel e disattivata – la pagina pubblica elenca solo le gare di ARIA S.p.A., non delle scuole (verificato 2026-12-08).
   - APPTEL Veneto ed eAppaltiFVG restano disattivati finche robots.txt lo vieta; li ricontrolla ogni 30 giorni e segnala un cambiamento.
   - Propone nuove fonti (centrali di committenza, reti di scuole, USR) con un alert informativo; una fonte nuova si attiva solo dopo approvazione dell'amministratore.
 authorized_sources: [sintel, apptel_veneto, eappalti_fvg]

@@ -1,0 +1,210 @@
+"""Riga di comando T85.
+
+  python -m t85.cli migrate
+  python -m t85.cli load-mim [--year 202627 --snapshot 20260901] [--file percorso.csv]
+  python -m t85.cli discover-schools [--limit N] [--province UD]
+  python -m t85.cli run pvl|ted|schools [--dry-run] [--limit N]
+  python -m t85.cli probe            # prova dal vivo di tutte le fonti, senza scrivere nel database
+  python -m t85.cli backup DIR
+
+La connessione si legge da T85_DATABASE_URL.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import psycopg
+
+from t85 import migrate as migrate_mod
+from t85.connectors import mim, pvl, schools, ted
+from t85.http import AccessError, PoliteClient
+from t85.normalize import norm_text
+from t85.runs import monitoring_run
+from t85.writer import DatabaseWriter
+
+
+def _dsn() -> str:
+    dsn = os.environ.get("T85_DATABASE_URL")
+    if not dsn:
+        sys.exit("T85_DATABASE_URL non impostata")
+    return dsn
+
+
+def _connect() -> psycopg.Connection:
+    conn = psycopg.connect(_dsn(), autocommit=True)
+    conn.execute("SET search_path = t85, public")
+    return conn
+
+
+def cmd_migrate(_args) -> None:
+    for v in migrate_mod.migrate(_dsn()):
+        print(f"applicata {v}")
+
+
+def cmd_load_mim(args) -> None:
+    conn = _connect()
+    for kind in ("statali", "paritarie"):
+        if args.file and kind == "paritarie":
+            break
+        if args.file:
+            text = Path(args.file).read_text(encoding="utf-8-sig", errors="replace")
+        else:
+            url = mim.dataset_url(kind, args.year, args.snapshot)
+            client = PoliteClient(min_interval=2, max_bytes=400 * 1024 * 1024, timeout=300)
+            text = client.get(url).content.decode("utf-8-sig", errors="replace")
+        stats = mim.load(conn, mim.parse(text), state_schools=(kind == "statali"), school_year=args.year)
+        print(f"{kind}: righe {stats.rows}, regioni pilota {stats.in_scope}, istituti {stats.institutes}, "
+              f"nuovi comuni {stats.municipalities}")
+
+
+def cmd_discover(args) -> None:
+    conn = _connect()
+    client = PoliteClient(min_interval=4)
+    q = "SELECT id, mechanographic_code, website FROM schools WHERE website IS NOT NULL"
+    params: list = []
+    if args.province:
+        q += " AND province = %s"
+        params.append(args.province)
+    q += " ORDER BY last_crawled_at NULLS FIRST, id"
+    if args.limit:
+        q += f" LIMIT {int(args.limit)}"
+    found = 0
+    for sid, code, site in conn.execute(q, params).fetchall():
+        try:
+            allowed = client.allowed(site)
+            if not allowed:
+                conn.execute("UPDATE schools SET crawl_allowed = false, last_crawled_at = now() WHERE id = %s", (sid,))
+                print(f"{code}: robots.txt nega l'accesso")
+                continue
+            resp = client.get(site)
+            portals = schools.discover(resp.text, str(resp.url), code)
+            conn.execute(
+                """UPDATE schools SET crawl_allowed = true, albo_url = %s, trasparenza_url = %s,
+                       portal_vendor = %s, last_crawled_at = now() WHERE id = %s""",
+                (portals.albo_url, portals.trasparenza_url, portals.vendor, sid))
+            found += bool(portals.albo_url)
+            print(f"{code}: {portals.vendor} albo={portals.albo_url} trasparenza={portals.trasparenza_url}")
+        except AccessError as exc:
+            print(f"{code}: accesso non consentito ({type(exc).__name__}) – scuola saltata")
+        except Exception as exc:  # una scuola non deve fermare le altre
+            print(f"{code}: errore {type(exc).__name__}: {exc}")
+    print(f"albi individuati: {found}")
+
+
+def _school_rows(conn, limit: int | None) -> list[dict]:
+    q = ("SELECT mechanographic_code, name, fiscal_code, region::text, province, municipality, albo_url, "
+         "trasparenza_url FROM schools WHERE crawl_allowed AND (albo_url IS NOT NULL OR trasparenza_url IS NOT NULL)"
+         " ORDER BY province, id")
+    if limit:
+        q += f" LIMIT {int(limit)}"
+    cols = ["mechanographic_code", "name", "fiscal_code", "region", "province", "municipality", "albo_url",
+            "trasparenza_url"]
+    return [dict(zip(cols, r)) for r in conn.execute(q).fetchall()]
+
+
+def cmd_run(args) -> None:
+    conn = _connect()
+    writer = DatabaseWriter(conn)
+    agent, job, source = {"pvl": ("A1", "anac_pvl_scan", "anac_pvl"),
+                          "ted": ("A2", "ted_scan", "ted"),
+                          "schools": ("A4", "schools_crawl", "school_portals")}[args.source]
+    muni = {r[0]: r[1] for r in conn.execute("SELECT name_norm, province FROM municipalities").fetchall()}
+    with monitoring_run(conn, agent, job, source) as run:
+        if args.source == "pvl":
+            items = pvl.fetch(PoliteClient(min_interval=2), province_for_municipality=lambda m: muni.get(norm_text(m)))
+        elif args.source == "ted":
+            items = ted.fetch(PoliteClient(min_interval=1))
+        else:
+            items = _crawl_schools(conn, args.limit, run)
+        for cand in items:
+            if args.dry_run:
+                print(json.dumps({k: cand.get(k) for k in ("title", "notice_type", "deadline_at", "region",
+                                                          "province")}, ensure_ascii=False, default=str))
+                run.count("unchanged")
+                continue
+            res = writer.submit(cand, run.id)
+            run.count(res.action)
+            if res.action == "invalid":
+                run.error(f"{cand.get('external_id')}: {res.detail}")
+        print(f"run {run.id}: visti {run.items_seen}, nuovi {run.items_new}, aggiornati {run.items_updated}, "
+              f"errori {len(run.errors)}")
+
+
+def _crawl_schools(conn, limit, run):
+    client = PoliteClient(min_interval=4)
+    for school in _school_rows(conn, limit):
+        try:
+            yield from schools.crawl_school(client, school)
+        except AccessError as exc:
+            conn.execute("UPDATE schools SET crawl_allowed = false WHERE mechanographic_code = %s",
+                         (school["mechanographic_code"],))
+            run.error(f"{school['mechanographic_code']}: {type(exc).__name__}")
+        except Exception as exc:
+            run.error(f"{school['mechanographic_code']}: {type(exc).__name__}: {exc}")
+
+
+def cmd_probe(_args) -> None:
+    """Prova dal vivo, senza database: verifica raggiungibilita, robots e struttura delle fonti."""
+    results = {}
+    client = PoliteClient(min_interval=2)
+    try:
+        items = list(pvl.fetch(client, lookback_hours=24 * 14, max_pages=3, prefixes=["6351"]))
+        results["anac_pvl"] = f"OK – {len(items)} avvisi nelle regioni pilota (ultimi 14 giorni, CPV 6351)"
+    except Exception as exc:
+        results["anac_pvl"] = f"ERRORE {type(exc).__name__}: {exc}"
+    try:
+        items = list(ted.fetch(client, lookback_days=60, max_pages=2))
+        results["ted"] = f"OK – {len(items)} avvisi nelle regioni pilota (ultimi 60 giorni)"
+    except Exception as exc:
+        results["ted"] = f"ERRORE {type(exc).__name__}: {exc}"
+    try:
+        nuvola = schools.nuvola_board_url("BSIS03400L", 1)
+        entries = schools.parse_board(PoliteClient(min_interval=4).get(nuvola).text, nuvola)
+        results["school_portals (Nuvola)"] = f"OK – {len(entries)} voci lette dall'albo di prova"
+    except Exception as exc:
+        results["school_portals (Nuvola)"] = f"ERRORE {type(exc).__name__}: {exc}"
+    for k, v in results.items():
+        print(f"{k:28} {v}")
+
+
+def cmd_backup(args) -> None:
+    Path(args.dir).mkdir(parents=True, exist_ok=True)
+    out = Path(args.dir) / f"t85-{datetime.now():%Y%m%d-%H%M%S}.dump"
+    subprocess.run(["pg_dump", "--format=custom", f"--file={out}", _dsn()], check=True)
+    print(out)
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(prog="t85")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("migrate").set_defaults(fn=cmd_migrate)
+    m = sub.add_parser("load-mim")
+    m.add_argument("--year", default="202627")
+    m.add_argument("--snapshot", default="20260901")
+    m.add_argument("--file")
+    m.set_defaults(fn=cmd_load_mim)
+    d = sub.add_parser("discover-schools")
+    d.add_argument("--limit", type=int)
+    d.add_argument("--province")
+    d.set_defaults(fn=cmd_discover)
+    r = sub.add_parser("run")
+    r.add_argument("source", choices=["pvl", "ted", "schools"])
+    r.add_argument("--dry-run", action="store_true")
+    r.add_argument("--limit", type=int)
+    r.set_defaults(fn=cmd_run)
+    sub.add_parser("probe").set_defaults(fn=cmd_probe)
+    b = sub.add_parser("backup")
+    b.add_argument("dir")
+    b.set_defaults(fn=cmd_backup)
+    args = p.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
