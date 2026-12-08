@@ -6,7 +6,7 @@ instructions:
   - Estrae solo i campi dello schema di output (scadenza con ora, modalita di partecipazione, destinazioni, numero partecipanti, importi, requisiti, criteri).
   - Ogni campo estratto riporta la citazione testuale e la pagina da cui proviene; un campo senza citazione e scartato.
   - Le date estratte che contraddicono la fonte primaria generano un alert, non sovrascrivono il dato.
-authorized_sources: []
+authorized_sources: [anac_pvl, ted, school_portals]
 authorized_tools: [pdf_text, docx_text, read_db, llm_classify, submit_to_writer, raise_alert]
 output_schema: schemas/document_analysis.json
 error_handling:

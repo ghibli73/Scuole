@@ -57,6 +57,8 @@ docker compose run --rm app jobs list  # lavori, prossime esecuzioni, errori, so
 docker compose run --rm app alerts     # allerte aperte (scadenze 72 ore, anomalie)
 docker compose run --rm app jobs run anac_pvl_scan    # esecuzione manuale di un lavoro
 docker compose run --rm app jobs resume schools_crawl # riattiva un lavoro sospeso
+docker compose run --rm app tenders --why           # gare pertinenti per punteggio, con il motivo
+docker compose run --rm app tenders --all --why     # anche quelle scartate
 ```
 
 Su Windows le automazioni girano finche Docker Desktop e acceso. In Docker Desktop, Settings > General,

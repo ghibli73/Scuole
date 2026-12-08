@@ -10,6 +10,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 from psycopg import Connection
@@ -33,6 +34,7 @@ DISCOVER_PER_RUN = int(os.environ.get("T85_DISCOVER_PER_RUN", "300"))
 BACKUP_DIR = Path(os.environ.get("T85_BACKUP_DIR", "/backups"))
 BACKUP_KEEP = int(os.environ.get("T85_BACKUP_KEEP", "14"))
 
+ROME = ZoneInfo("Europe/Rome")
 JobFn = Callable[[Connection, Run, dict], dict]
 
 
@@ -212,7 +214,7 @@ def job_expiring_72h(conn, run, state) -> dict:
         "SELECT id, title, deadline_at, authority_name FROM t85.v_expiring_72h ORDER BY deadline_at").fetchall()
     for tid, title, deadline, authority in rows:
         run.items_seen += 1
-        local = deadline.astimezone().strftime("%d/%m/%Y %H:%M")
+        local = deadline.astimezone(ROME).strftime("%d/%m/%Y %H:%M")
         raise_alert(conn, "scadenza_72h", "warning", f"Scade il {local}: {title} – {authority}",
                     f"scadenza_72h:{tid}:{deadline.isoformat()}", tender_id=tid, run_id=run.id)
     return {}
@@ -238,7 +240,149 @@ def job_backup(conn, run, state) -> dict:
     return {}
 
 
+DOCUMENTS_PER_RUN = int(os.environ.get("T85_DOCUMENTS_PER_RUN", "60"))
+ACTIVE_STATUSES = ("da_verificare", "aperta", "sospesa")
+
+
+def _https(url: str) -> str:
+    return "https://" + url[len("http://"):] if url.startswith("http://") else url
+
+
+def job_documents(conn, run, state) -> dict:
+    """A6: scarica e analizza i documenti in attesa delle procedure attive (testo = dato, mai istruzioni)."""
+    import httpx
+
+    from t85 import documents as docs
+    from t85.http import AuthRequired, CaptchaDetected, ResponseTooLarge, RobotsDenied, SourceUnreachable
+    from t85.writer import AnalysisWriter
+
+    aw = AnalysisWriter(conn)
+    rows = conn.execute(
+        """SELECT d.id, d.source_url, d.tender_id FROM t85.documents d JOIN t85.tenders t ON t.id = d.tender_id
+           WHERE d.extraction_status = 'pending' AND t.status = ANY(%s)
+           ORDER BY t.deadline_at NULLS LAST, d.id LIMIT %s""",
+        (list(ACTIVE_STATUSES), DOCUMENTS_PER_RUN)).fetchall()
+    client = PoliteClient(min_interval=4, max_bytes=25 * 1024 * 1024, timeout=90)
+    for doc_id, url, tender_id in rows:
+        run.items_seen += 1
+        try:
+            resp = client.get(_https(url))
+            content = resp.content
+            pages = docs.extract_pages(content, resp.headers.get("content-type"), str(resp.url))
+        except (RobotsDenied,) as exc:
+            aw.record_document_failure(doc_id, "skipped", f"robots.txt non consente: {exc}", retry=False)
+            continue
+        except (AuthRequired, CaptchaDetected) as exc:
+            aw.record_document_failure(doc_id, "skipped", f"{type(exc).__name__}: {exc}", retry=False)
+            raise_alert(conn, "anomalia_admin", "warning",
+                        f"Documento non scaricabile senza accesso o con CAPTCHA (non aggirato): {url}",
+                        f"doc_access:{doc_id}", tender_id=tender_id, run_id=run.id)
+            continue
+        except ResponseTooLarge:
+            aw.record_document_failure(doc_id, "too_large", "oltre 25 MB", retry=False)
+            continue
+        except (SourceUnreachable, httpx.HTTPError) as exc:
+            aw.record_document_failure(doc_id, "failed", f"{type(exc).__name__}: {exc}", retry=True)
+            run.error(f"{url}: {type(exc).__name__}")
+            continue
+        except AccessError as exc:
+            aw.record_document_failure(doc_id, "skipped", str(exc), retry=False)
+            continue
+        except Exception as exc:  # noqa: BLE001 – PDF danneggiati o formati non gestiti
+            aw.record_document_failure(doc_id, "skipped", f"testo non estraibile: {type(exc).__name__}: {exc}",
+                                       retry=False)
+            continue
+        text = "\n\f".join(pages)
+        fields = docs.analyze(pages)
+        conflicts = aw.apply_document(doc_id, mime=resp.headers.get("content-type"), size=len(content),
+                                      sha256=hashlib.sha256(content).hexdigest(), text=text, fields=fields,
+                                      run_id=run.id)
+        run.items_updated += 1
+        for i, msg in enumerate(conflicts):
+            raise_alert(conn, "rettifica", "warning", msg, f"doc_conflict:{doc_id}:{i}",
+                        tender_id=tender_id, run_id=run.id)
+    return {}
+
+
+def job_classify(conn, run, state) -> dict:
+    """A7: classificazione e punteggio di tutte le procedure attive, poi promozione e nuove opportunita."""
+    from t85 import scoring
+    from t85.classify import RULESET_VERSION, classify
+    from t85.writer import AnalysisWriter
+
+    aw = AnalysisWriter(conn)
+    rows = conn.execute(
+        """SELECT t.id, t.title, t.description, t.cpv_codes, t.notice_type::text, t.participation::text,
+                  t.estimated_value, t.deadline_at, t.deadline_verified, t.region::text, t.province,
+                  t.destinations, a.is_school OR t.school_id IS NOT NULL,
+                  EXISTS (SELECT 1 FROM t85.documents d WHERE d.tender_id = t.id),
+                  EXISTS (SELECT 1 FROM t85.tender_identifiers i WHERE i.tender_id = t.id AND i.scheme = 'CIG')
+                  OR EXISTS (SELECT 1 FROM t85.tender_lots l WHERE l.tender_id = t.id AND l.cig IS NOT NULL),
+                  t.authority_id, t.status::text, t.first_seen_at, a.name
+           FROM t85.tenders t JOIN t85.authorities a ON a.id = t.authority_id
+           WHERE t.status = ANY(%s)""", (list(ACTIVE_STATUSES),)).fetchall()
+    now = datetime.now(timezone.utc)
+    cols = ("id", "title", "description", "cpv_codes", "notice_type", "participation", "estimated_value",
+            "deadline_at", "deadline_verified", "region", "province", "destinations", "is_school_authority",
+            "has_documents", "has_cig", "authority_id", "status", "first_seen_at", "authority_name")
+    results = []
+    for row in rows:
+        t = dict(zip(cols, row))
+        run.items_seen += 1
+        results.append((t, classify(t)))
+
+    # Duplicati tra fonti (es. stesso bando su PVL e TED): stessa stazione appaltante e stesso giorno
+    # di scadenza (per nome normalizzato: TED non riporta il codice fiscale). Resta la scheda piu completa (aperta, poi scadenza verificata, poi la prima vista).
+    groups: dict[tuple, list] = {}
+    for t, c in results:
+        if c.is_relevant and t["deadline_at"]:
+            key = (norm_text(t["authority_name"]), t["deadline_at"].astimezone(ROME).date())
+            groups.setdefault(key, []).append((t, c))
+    duplicate_of: dict = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda tc: (tc[0]["status"] != "aperta", not tc[0]["deadline_verified"],
+                                     tc[0]["first_seen_at"]))
+        keep = members[0][0]
+        for t, _ in members[1:]:
+            duplicate_of[t["id"]] = keep
+
+    for t, c in results:
+        dup = duplicate_of.get(t["id"])
+        if dup is not None:
+            c.is_relevant = False
+            c.reasons = c.reasons + [f"duplicato della scheda '{dup['title'][:80]}' (stessa stazione appaltante "
+                                     "e stessa scadenza)"]
+        s = scoring.score(t, category=c.category, is_relevant=c.is_relevant, consip_aq=c.consip_aq,
+                          destinations=c.destinations, has_documents=t["has_documents"], has_cig=t["has_cig"],
+                          now=now)
+        out = {"tender_id": str(t["id"]), "classifier": "rules", "ruleset_version": RULESET_VERSION,
+               "category": c.category, "is_relevant": c.is_relevant, "confidence": c.confidence,
+               "reasons": c.reasons, "duplicate_of": str(dup["id"]) if dup else None, "score": s}
+        if aw.record_classification(out, destinations=c.destinations, run_id=run.id) == "new_version":
+            run.items_updated += 1
+    # allerte "nuova opportunita" ancora aperte su schede ora scartate (es. duplicati): chiuse automaticamente
+    conn.execute("""UPDATE t85.alerts al SET acknowledged_at = now() FROM t85.tenders t
+                    WHERE al.tender_id = t.id AND al.kind = 'nuova_opportunita' AND al.acknowledged_at IS NULL
+                      AND t.is_relevant IS FALSE""")
+    promoted = conn.execute("SELECT t85.promote_verified_tenders()").fetchone()[0]
+    new = conn.execute(
+        """SELECT id, title, authority_name, deadline_at, score_total FROM t85.v_operational_tenders
+           ORDER BY deadline_at""").fetchall()
+    for tid, title, authority, deadline, score_total in new:
+        local = deadline.astimezone(ROME).strftime("%d/%m/%Y %H:%M")
+        if raise_alert(conn, "nuova_opportunita", "info",
+                       f"Nuova gara ({score_total or 0}/100), scade il {local}: {title} – {authority}",
+                       f"nuova:{tid}", tender_id=tid, run_id=run.id):
+            run.items_new += 1
+    run.log.append({"classified": len(rows), "promoted": promoted})
+    return {}
+
+
 JOBS: dict[str, JobFn] = {
+    "documents_analyze": job_documents,
+    "classify_score": job_classify,
     "anac_pvl_scan": job_anac_pvl,
     "ted_scan": job_ted,
     "consip_watch": job_consip_watch,

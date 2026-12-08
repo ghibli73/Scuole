@@ -121,6 +121,9 @@ def parse_item(item: dict, page_url: str) -> dict | None:
         "province": province,
         "municipality": municipalities[0] if municipalities else None,
         "execution_place": ", ".join(sorted(set(municipalities))) or None,
+        # pagina dei documenti di gara: A6 la analizza solo se robots.txt della piattaforma lo consente
+        "documents": [{"url": link, "kind": "avviso", "filename": None}]
+        if link and link.startswith("https://") and not host.endswith("acquistinretepa.it") else [],
     }
     if cand["authority"]["fiscal_code"] and not cand["authority"]["fiscal_code"].isalnum():
         cand["authority"]["fiscal_code"] = None

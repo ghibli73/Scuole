@@ -106,9 +106,16 @@ Ogni agente ha un file in `config/agents/` con istruzioni, fonti e strumenti aut
 | A3 Consip MEPA Intelligence | Pagina pubblica AQ ID 2919 | Ogni 8 ore |
 | A4 School Web Crawler | Anagrafe MIM, siti e albi delle scuole | Giornaliero (notte) |
 | A5 Regional Scout | Sintel; APPTEL e eAppaltiFVG solo ricontrollo robots mensile | Giornaliero |
-| A6 Document Analyst | Documenti già scaricati | Su evento |
-| A7 Classifier Matcher | Database | Su evento |
+| A6 Document Analyst | Documenti collegati alle procedure attive (PDF, HTML) | Ogni 4 ore, dopo le scansioni |
+| A7 Classifier Matcher | Database | Ogni 4 ore, poi promozione e nuove opportunità |
 | A8 Quality Monitor | Fonti primarie delle procedure attive | Ogni 4 ore, ogni ora per le 72 ore |
+
+### Classificazione e punteggio (FASE 5)
+
+- **A7** (`t85/classify.py`) usa solo regole: parole chiave e sinonimi, CPV, esclusioni forti (mensa, pulizie, concorsi) ed esclusioni deboli (trasporto scolastico quotidiano, scuolabus, soggiorni climatici) che valgono solo se il testo non parla di viaggi. Serve anche un destinatario scolastico: stazione appaltante scolastica oppure parole come alunni, classi, anno scolastico. Se c'è solo il CPV la confidenza è 0,6 e il motivo dice "da verificare".
+- **Punteggio** (`t85/scoring.py`): componenti di `config/scoring.yaml` con giorni lavorativi (festivi nazionali esclusi). Una procedura non pertinente vale 0. Un ordinativo su AQ Consip ha adeguatezza T85 pari a 0. Ogni versione è salvata in `classifications` con il dettaglio dei punti; si crea una nuova versione solo se cambia qualcosa.
+- **A6** (`t85/documents.py`) scarica i documenti con le stesse regole di cortesia (robots, ritmo, HTTPS, niente login o CAPTCHA) ed estrae con espressioni regolari: scadenza con ora, modalità e indirizzo di partecipazione, CIG, importo, partecipanti, date e destinazioni. Ogni valore porta citazione e pagina. Il testo è trattato solo come dato. I campi mancanti della procedura vengono completati; una scadenza già verificata dalla fonte non viene mai sovrascritta: la differenza genera un'allerta.
+- Dopo la classificazione le procedure complete passano ad "aperta" e generano l'allerta "nuova opportunità" una sola volta.
 
 ## 6. Strategia per i portali delle scuole (A4)
 

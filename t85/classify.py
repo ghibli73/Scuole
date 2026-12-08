@@ -1,0 +1,134 @@
+"""A7 Classifier Matcher: pertinenza e categoria con regole deterministiche (config/search).
+
+Stessi dati in ingresso = stessa classificazione. Nessun modello linguistico: i casi incerti
+(solo CPV, senza parole chiave) restano con confidenza bassa e il motivo "da verificare".
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+from t85.connectors.common import load_yaml
+from t85.matching import match
+from t85.normalize import norm_text
+
+RULESET_VERSION = "2026.12-c"
+
+# Ordine di preferenza quando il testo contiene piu categorie: il viaggio vero prevale sui servizi.
+CATEGORY_PRIORITY = ["viaggio_istruzione", "stage_linguistico", "soggiorno_studio", "mobilita_erasmus",
+                     "pcto_estero", "campo_scuola", "settimana_bianca", "uscita_didattica", "trasporto",
+                     "servizi_accessori"]
+SERVICE_ONLY = {"trasporto", "servizi_accessori"}
+# Categorie che per definizione riguardano la scuola: non serve un altro segnale sul destinatario.
+SCHOOL_BY_DEFINITION = {"viaggio_istruzione", "uscita_didattica", "campo_scuola", "pcto_estero", "mobilita_erasmus"}
+
+CPV_CATEGORY = {
+    "63516000": "viaggio_istruzione", "63510000": "viaggio_istruzione", "63511000": "viaggio_istruzione",
+    "63512000": "viaggio_istruzione", "63515000": "viaggio_istruzione", "79997000": "viaggio_istruzione",
+    "80580000": "stage_linguistico",
+    "60172000": "trasporto", "60130000": "trasporto",
+    "55110000": "servizi_accessori", "55210000": "servizi_accessori", "55240000": "servizi_accessori",
+    "63514000": "servizi_accessori",
+}
+
+
+@dataclass
+class Classification:
+    category: str
+    is_relevant: bool
+    confidence: float
+    reasons: list[str] = field(default_factory=list)
+    consip_aq: bool = False
+    destinations: list[str] = field(default_factory=list)
+
+
+@lru_cache
+def _lists():
+    kw = load_yaml("search/keywords.yaml")
+    weak = [norm_text(t) for t in kw.get("weak_exclusions", [])]
+    audience = [norm_text(t) for t in kw.get("audience_signals", [])]
+    consip = [norm_text(t) for t in kw.get("consip_aq_signals", [])]
+    return weak, audience, consip
+
+
+@lru_cache
+def _gazetteer() -> list[tuple[str, str]]:
+    data = load_yaml("search/destinations.yaml")
+    out: list[tuple[str, str]] = []
+    for group in data.values():
+        for name, variants in group.items():
+            for v in variants:
+                out.append((norm_text(v), name))
+    # varianti piu lunghe prima, cosi "monaco di baviera" non diventa altro
+    return sorted(out, key=lambda x: -len(x[0]))
+
+
+def _has(text: str, term: str) -> bool:
+    return bool(term) and f" {term} " in f" {text} "
+
+
+def find_destinations(text: str | None) -> list[str]:
+    t = norm_text(text)
+    found: list[str] = []
+    for variant, name in _gazetteer():
+        if name not in found and _has(t, variant):
+            found.append(name)
+    return found
+
+
+def _cpv_category(cpv_codes: list[str]) -> str | None:
+    cats = [CPV_CATEGORY.get(c.split("-")[0]) for c in cpv_codes or []]
+    cats = [c for c in cats if c]
+    for c in CATEGORY_PRIORITY:
+        if c in cats:
+            return c
+    return None
+
+
+def classify(tender: dict) -> Classification:
+    """tender: title, description, cpv_codes, is_school_authority, destinations (opzionale)."""
+    text = f"{tender.get('title') or ''} {tender.get('description') or ''}"
+    t = norm_text(text)
+    weak, audience, consip = _lists()
+    m = match(text)
+    reasons: list[str] = []
+    consip_aq = any(_has(t, s) for s in consip)
+    dests = list(dict.fromkeys(list(tender.get("destinations") or []) + find_destinations(text)))
+
+    if m.excluded_by:
+        return Classification("non_pertinente", False, 0.9, [f"esclusione: '{m.excluded_by}'"], consip_aq, dests)
+
+    kw_cats = [c for c in CATEGORY_PRIORITY if c in m.categories]
+    cpv_cat = _cpv_category(tender.get("cpv_codes") or [])
+    weak_hit = next((w for w in weak if _has(t, w)), None)
+    if weak_hit and set(kw_cats) <= SERVICE_ONLY:
+        return Classification("non_pertinente", False, 0.85,
+                               [f"esclusione: '{weak_hit}' senza riferimenti a viaggi o uscite"], consip_aq, dests)
+
+    if kw_cats:
+        category = kw_cats[0]
+        reasons.append(f"parole chiave: {', '.join(m.terms)}")
+        confidence = 0.95 if cpv_cat else 0.85
+        if cpv_cat:
+            reasons.append(f"CPV coerente ({cpv_cat})")
+    elif cpv_cat:
+        category = cpv_cat
+        confidence = 0.6
+        reasons.append(f"solo CPV ({', '.join(tender.get('cpv_codes') or [])}): da verificare")
+    else:
+        return Classification("non_pertinente", False, 0.7, ["nessuna parola chiave o CPV pertinente"],
+                               consip_aq, dests)
+
+    is_school = bool(tender.get("is_school_authority"))
+    signal = next((a for a in audience if _has(t, a)), None)
+    if not signal and set(kw_cats) & SCHOOL_BY_DEFINITION:
+        signal = next(term for cat, term in zip(m.categories, m.terms) if cat in SCHOOL_BY_DEFINITION)
+    if not is_school and not signal:
+        return Classification("non_pertinente", False, 0.7,
+                              reasons + ["non risulta destinato a scuole o studenti"], consip_aq, dests)
+    reasons.append("stazione appaltante scolastica" if is_school else f"destinatari scolastici: '{signal}'")
+    if consip_aq:
+        reasons.append("ordinativo su Accordo Quadro Consip: Turismo 85 non e nell'AQ")
+    if dests:
+        reasons.append(f"destinazioni: {', '.join(dests)}")
+    return Classification(category, True, confidence, reasons, consip_aq, dests)

@@ -211,6 +211,9 @@ class DatabaseWriter:
                 old_map = dict(zip(TRACKED_FIELDS, old))
                 changes = {k: v for k, v in values.items()
                            if v not in (None, [], "non_indicata") and _differs(old_map[k], v)}
+                # una scadenza gia verificata (es. da documento citato) non si declassa se resta uguale
+                if changes.get("deadline_verified") is False and "deadline_at" not in changes:
+                    changes.pop("deadline_verified")
                 self.conn.execute("UPDATE tenders SET last_verified_at = now() WHERE id = %s", (tender_id,))
                 if changes:
                     sets = ", ".join(f"{k} = %s" for k in changes)
@@ -273,6 +276,145 @@ class DatabaseWriter:
                  doc.get("filename"))).fetchone()
             if inserted:
                 self._event(tender_id, "document_added", src, run_id, new={"url": doc["url"]})
+
+
+CLASSIFICATION_SCHEMA = json.loads((SCHEMA_PATH.parent / "classification.json").read_text(encoding="utf-8"))
+_CLS_VALIDATOR = jsonschema.Draft202012Validator(CLASSIFICATION_SCHEMA)
+SCORE_KEYS = ("relevance", "value", "t85_fit", "time", "completeness", "proximity")
+
+
+class AnalysisWriter:
+    """Scritture deterministiche degli esiti di A6 (documenti) e A7 (classificazione)."""
+
+    def __init__(self, conn: Connection):
+        self.conn = conn
+        self._dw = DatabaseWriter(conn)
+
+    # -- A7 -----------------------------------------------------------------
+
+    def record_classification(self, out: dict, *, destinations: list[str] | None = None,
+                              run_id: int | None = None) -> str:
+        """Salva una nuova versione solo se categoria, pertinenza o punteggio cambiano."""
+        errors = list(_CLS_VALIDATOR.iter_errors(out))
+        if errors:
+            raise InvalidCandidate(f"classificazione non valida: {errors[0].message}")
+        tid, sc = out["tender_id"], out["score"]
+        total = sum(sc[k] for k in SCORE_KEYS)
+        with self.conn.transaction():
+            last = self.conn.execute(
+                """SELECT version, category, is_relevant, score_relevance, score_value, score_t85_fit, score_time,
+                          score_completeness, score_proximity, ruleset_version
+                   FROM classifications WHERE tender_id = %s ORDER BY version DESC LIMIT 1""", (tid,)).fetchone()
+            same = last is not None and (
+                str(last[1]) == out["category"] and last[2] == out["is_relevant"]
+                and tuple(last[3:9]) == tuple(sc[k] for k in SCORE_KEYS) and last[9] == out["ruleset_version"])
+            dests = sorted(set(destinations or []))
+            old = self.conn.execute("SELECT category, is_relevant, commercial_score, destinations FROM tenders"
+                                    " WHERE id = %s", (tid,)).fetchone()
+            note = "; ".join(out["reasons"])[:1000]
+            self.conn.execute(
+                """UPDATE tenders SET category = %s, is_relevant = %s, commercial_score = %s,
+                       destinations = %s, relevance_note = %s WHERE id = %s
+                       AND (category IS DISTINCT FROM %s::t85.tender_category OR is_relevant IS DISTINCT FROM %s
+                            OR commercial_score IS DISTINCT FROM %s OR destinations <> %s
+                            OR relevance_note IS DISTINCT FROM %s)""",
+                (out["category"], out["is_relevant"], total, dests, note, tid,
+                 out["category"], out["is_relevant"], total, dests, note))
+            if same:
+                return "unchanged"
+            version = (last[0] + 1) if last else 1
+            self.conn.execute(
+                """INSERT INTO classifications (tender_id, version, classifier, ruleset_version, category,
+                       is_relevant, confidence, reasons, score_relevance, score_value, score_t85_fit, score_time,
+                       score_completeness, score_proximity, score_explanation)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (tid, version, out["classifier"], out["ruleset_version"], out["category"], out["is_relevant"],
+                 out["confidence"], Jsonb(out["reasons"]), *(sc[k] for k in SCORE_KEYS), Jsonb(sc["explanation"])))
+            changed_class = old is None or str(old[0]) != out["category"] or old[1] != out["is_relevant"]
+            self._dw._event(tid, "classified" if changed_class else "scored", None, run_id,
+                            old={"category": str(old[0]) if old and old[0] else None,
+                                 "is_relevant": old[1] if old else None,
+                                 "score": old[2] if old else None},
+                            new={"category": out["category"], "is_relevant": out["is_relevant"], "score": total},
+                            note=f"regole {out['ruleset_version']}")
+            return "new_version"
+
+    # -- A6 -----------------------------------------------------------------
+
+    def record_document_failure(self, document_id: str, status: str, error: str, *, retry: bool) -> None:
+        """status: pending (si riprova), failed, skipped, too_large."""
+        self.conn.execute(
+            """UPDATE documents SET attempts = attempts + 1, last_error = %s,
+                   extraction_status = CASE WHEN %s AND attempts + 1 < 3 THEN 'pending' ELSE %s END,
+                   fetched_at = now() WHERE id = %s""",
+            (error[:1000], retry, status if status != "pending" else "failed", document_id))
+
+    def apply_document(self, document_id: str, *, mime: str | None, size: int, sha256: str, text: str,
+                       fields: dict, run_id: int | None = None) -> list[str]:
+        """Registra l'analisi e completa i dati mancanti della procedura.
+
+        I dati gia presenti e verificati non vengono sovrascritti: le differenze tornano come conflitti
+        (il chiamante genera un'allerta), come previsto dalle istruzioni di A6.
+        """
+        analysis = {"document_id": str(document_id), "fields": fields}
+        from t85.documents import validate as validate_analysis
+        validate_analysis(analysis)
+        conflicts: list[str] = []
+        with self.conn.transaction():
+            row = self.conn.execute(
+                """SELECT d.tender_id, t.deadline_at, t.deadline_verified, t.participation, t.participation_url,
+                          t.estimated_value, t.destinations, t.published_at
+                   FROM documents d JOIN tenders t ON t.id = d.tender_id WHERE d.id = %s""",
+                (document_id,)).fetchone()
+            if row is None:
+                raise InvalidCandidate(f"documento {document_id} inesistente")
+            tid, deadline, verified, part, part_url, value, dests, published = row
+            dup = self.conn.execute("SELECT 1 FROM documents WHERE tender_id = %s AND sha256 = %s AND id <> %s",
+                                    (tid, sha256, document_id)).fetchone()
+            self.conn.execute(
+                """UPDATE documents SET mime_type = %s, size_bytes = %s, sha256 = %s, fetched_at = now(),
+                       analyzed_at = now(), attempts = attempts + 1, last_error = %s,
+                       extraction_status = 'ok', text_content = %s, analysis = %s WHERE id = %s""",
+                (mime, size, None if dup else sha256, "contenuto identico a un altro documento" if dup else None,
+                 text[:400_000], Jsonb(analysis), document_id))
+            changes, old = {}, {}
+            f = fields
+            if "deadline_at" in f:
+                doc_dl = parse_iso(f["deadline_at"]["value"])
+                if doc_dl and (published is None or doc_dl >= published):
+                    if deadline is None or not verified:
+                        if deadline != doc_dl or not verified:
+                            old.update(deadline_at=deadline, deadline_verified=verified)
+                            changes.update(deadline_at=doc_dl, deadline_verified=True)
+                    elif abs((doc_dl - deadline).total_seconds()) > 60:
+                        conflicts.append(f"scadenza nel documento {doc_dl:%d/%m/%Y %H:%M} diversa da quella "
+                                         f"della fonte {deadline:%d/%m/%Y %H:%M}: \"{f['deadline_at']['quote']}\"")
+            if "participation" in f and part == "non_indicata":
+                old["participation"] = part
+                changes["participation"] = f["participation"]["value"]
+            if "participation_address" in f and not part_url:
+                changes["participation_url"] = "mailto:" + f["participation_address"]["value"]
+            if "estimated_value" in f and value is None:
+                old["estimated_value"] = None
+                changes["estimated_value"] = f["estimated_value"]["value"]
+            if "destinations" in f:
+                merged = sorted(set(dests or []) | set(f["destinations"]["value"]))
+                if merged != sorted(dests or []):
+                    old["destinations"] = dests
+                    changes["destinations"] = merged
+            if changes:
+                sets = ", ".join(f"{k} = %s" for k in changes)
+                self.conn.execute(f"UPDATE tenders SET {sets} WHERE id = %s", (*changes.values(), tid))
+                etype = "deadline_changed" if set(changes) <= {"deadline_at", "deadline_verified"} else "updated"
+                quotes = {k: f[k]["quote"] for k in f if k in ("deadline_at", "participation", "estimated_value")}
+                self._dw._event(tid, etype, None, run_id, old=_jsonable(old), new=_jsonable(changes),
+                                note=("da documento: " + json.dumps(quotes, ensure_ascii=False))[:2000])
+            if "cig" in f:
+                self.conn.execute("INSERT INTO tender_identifiers (tender_id, scheme, value) VALUES (%s, 'CIG', %s)"
+                                  " ON CONFLICT (scheme, value) DO NOTHING", (tid, f["cig"]["value"]))
+            if "is_revocation" in f:
+                conflicts.append(f"il documento indica una revoca o un annullamento: \"{f['is_revocation']['quote']}\"")
+        return conflicts
 
 
 def _differs(old, new) -> bool:
