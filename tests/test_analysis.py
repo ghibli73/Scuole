@@ -398,3 +398,42 @@ def test_schools_crawl_udine_first_and_access_refusals(aconn, monkeypatch):
     assert st["COIC000001"][0] is False and "rifiuta" in st["COIC000001"][2]
     assert st["TVIC000001"][:2] == (None, 1) and "non raggiungibile" in st["TVIC000001"][2]
     assert st["UDIC000001"][0] is True and st["UDIC000001"][2] == "albo non trovato nel sito"
+
+
+def test_old_entries_and_listing_pages_are_skipped():
+    from t85.connectors.schools import BoardEntry, entry_to_candidate
+    school = {"name": "IC Test", "mechanographic_code": "UDIC000001", "region": "FVG", "province": "UD"}
+    today = datetime(2026, 12, 8)
+    fresh = BoardEntry(title="Richiesta preventivi viaggio di istruzione a Roma", url="https://s.it/avviso/1",
+                       published=datetime(2026, 11, 30))
+    assert entry_to_candidate(fresh, school, today=today) is not None
+    old = BoardEntry(title="Albo fornitori per viaggi d'istruzione", url="https://s.it/doc/2",
+                     published=datetime(2023, 1, 31))
+    assert entry_to_candidate(old, school, today=today) is None
+    listing = BoardEntry(title="Gita scolastica", url="https://s.it/argomento/gita-scolastica/", published=None)
+    assert entry_to_candidate(listing, school, today=today) is None
+
+
+def test_header_pec_is_not_participation_and_scans_detected():
+    header = "Liceo Scientifico - Via Roma 1 - tvps01000x@pec.istruzione.it - tel 0422\\nALBO FORNITORI"
+    assert "participation" not in documents.analyze([header])
+    body = "Le offerte dovranno essere inviate all'indirizzo tvps01000x@pec.istruzione.it entro il 20/01/2027"
+    assert documents.analyze([body])["participation"]["value"] == "pec"
+    assert documents.looks_scanned(684_502, ["Firmato digitalmente da X\\nVEIC833003 - PROTOCOLLO"])
+    assert not documents.looks_scanned(684_502, ["x" * 3000])
+
+
+def test_old_or_listing_school_entries_are_not_relevant(aconn, monkeypatch):
+    dl = NOW + timedelta(days=20)
+    old = _insert(aconn, "old", "Avviso viaggio di istruzione a Roma", deadline=dl, verified=True)
+    lst = _insert(aconn, "lst", "Viaggi di istruzione a Firenze", deadline=dl, verified=True)
+    ok = _insert(aconn, "ok", "Richiesta preventivo viaggio di istruzione a Napoli", deadline=dl, verified=True)
+    aconn.execute("UPDATE tenders SET published_at = %s WHERE id = %s", (NOW - timedelta(days=400), old))
+    aconn.execute("UPDATE tenders SET primary_source_url = 'https://ic.example.it/category/bandi/' WHERE id = %s",
+                  (lst,))
+    monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    rel = dict(aconn.execute("SELECT id, is_relevant FROM tenders").fetchall())
+    assert rel[old] is False and rel[lst] is False and rel[ok] is True
+    notes = dict(aconn.execute("SELECT id, relevance_note FROM tenders").fetchall())
+    assert "troppo vecchio" in notes[old] and "pagina-elenco" in notes[lst]
