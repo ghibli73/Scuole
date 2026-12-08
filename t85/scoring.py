@@ -12,8 +12,6 @@ from t85.connectors.common import load_yaml
 from t85.normalize import norm_text
 
 PILOT = {"FVG", "VEN", "LOM"}
-TOP_CATEGORIES = {"viaggio_istruzione", "stage_linguistico", "soggiorno_studio", "campo_scuola",
-                  "settimana_bianca", "pcto_estero", "mobilita_erasmus"}
 
 
 @lru_cache
@@ -98,11 +96,16 @@ def _fit(t: dict, consip_aq: bool, destinations: list[str]) -> tuple[int, list[s
     elif nt == "bando":
         pts += 4
         why.append("bando: +4")
-    wanted = {norm_text(d) for d in c.get("t85_destinations") or []}
-    hit = [d for d in destinations if norm_text(d) in wanted]
-    if hit:
+    lang = {norm_text(d) for d in c.get("t85_language_destinations") or []}
+    other = {norm_text(d) for d in c.get("t85_destinations") or []}
+    hit_lang = [d for d in destinations if norm_text(d) in lang]
+    hit_other = [d for d in destinations if norm_text(d) in other]
+    if hit_lang:
         pts += 8
-        why.append(f"destinazioni di punta T85 ({', '.join(hit)}): +8")
+        why.append(f"mete dei soggiorni linguistici ({', '.join(hit_lang)}): +8")
+    elif hit_other:
+        pts += 4
+        why.append(f"mete tipiche dei viaggi di istruzione ({', '.join(hit_other)}): +4")
     return min(pts, c["max"]), why
 
 
@@ -121,21 +124,23 @@ def _completeness(t: dict, has_documents: bool, has_cig: bool) -> tuple[int, lis
 
 def _proximity(t: dict) -> tuple[int, str]:
     c = config()["components"]["proximity"]
-    if t.get("province") and t["province"] == c["home_province"]:
-        return 5, f"stessa provincia della sede ({c['home_province']})"
+    prov = (t.get("province") or "").upper()
+    if prov in c["province_points"]:
+        pts = min(c["province_points"][prov], c["max"])
+        return pts, (f"stessa provincia della sede ({prov})" if prov == c["home_province"]
+                     else f"provincia {prov}, vicina alla sede di {c['home_province']}")
     if t.get("region") == c["home_region"]:
-        return 3, f"stessa regione della sede ({c['home_region']})"
+        return c["province_points"].get("PN", 4), f"regione della sede ({c['home_region']})"
     if t.get("region") in PILOT:
-        return 1, "regione pilota"
+        return c["pilot_region_points"], "regione pilota lontana dalla sede"
     return 0, "fuori dalle regioni pilota"
 
 
 def _relevance(category: str, is_relevant: bool) -> int:
     if not is_relevant:
         return 0
-    if category in TOP_CATEGORIES:
-        return 30
-    return {"uscita_didattica": 22, "servizi_accessori": 12, "trasporto": 8}.get(category, 0)
+    c = config()["components"]["relevance"]
+    return min(int(c["points"].get(category, 0)), c["max"])
 
 
 def score(t: dict, *, category: str, is_relevant: bool, consip_aq: bool = False,

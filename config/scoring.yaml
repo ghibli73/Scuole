@@ -1,13 +1,20 @@
 # Punteggio commerciale deterministico 0-100 (sez. 8). Stessi input = stesso punteggio.
-version: "2026.12-b"
+version: "2026.12-c"
 components:
-  relevance:        # 30
+  relevance:        # 30, punti per categoria (priorita del committente, 2026-12-08:
+                    # "massima priorita soggiorni linguistici, ma anche erasmus fuori da consip")
     max: 30
-    rules:
-      - {when: "category in [viaggio_istruzione, stage_linguistico, soggiorno_studio, campo_scuola, settimana_bianca, pcto_estero, mobilita_erasmus]", points: 30}
-      - {when: "category == uscita_didattica", points: 22}
-      - {when: "category == servizi_accessori", points: 12}
-      - {when: "category == trasporto", points: 8}
+    points:
+      stage_linguistico: 30
+      soggiorno_studio: 30
+      mobilita_erasmus: 28
+      pcto_estero: 26
+      viaggio_istruzione: 24
+      campo_scuola: 20
+      settimana_bianca: 20
+      uscita_didattica: 16
+      servizi_accessori: 10
+      trasporto: 6
   value:            # 20, valore stimato in euro IVA esclusa
     max: 20
     bands:
@@ -25,11 +32,12 @@ components:
       - {when: "participation == mepa", points: 8, note: "Turismo 85 e abilitata MePA (confermato 2026-12-08)"}
       - {when: "notice_type in [indagine_mercato, manifestazione_interesse, richiesta_preventivi]", points: 6}
       - {when: "notice_type == bando", points: 4}
-      - {when: "destinations match t85_destinations", points: 8}
+      - {when: "destinations match t85_language_destinations", points: 8}
+      - {when: "destinations match t85_destinations", points: 4}
     # Indicazione del committente (2026-12-08): "destinazioni tipiche dei viaggi di istruzione e soggiorni
     # linguistici all'estero". Nomi come in config/search/destinations.yaml.
-    t85_destinations:
-      # soggiorni e stage linguistici all'estero
+    # mete dei soggiorni linguistici (priorita massima): +8
+    t85_language_destinations:
       - Londra
       - Inghilterra
       - Irlanda
@@ -42,7 +50,9 @@ components:
       - Austria
       - Stati Uniti
       - Canada
-      # mete tipiche dei viaggi di istruzione
+      - Australia
+    # altre mete tipiche dei viaggi di istruzione: +4
+    t85_destinations:
       - Roma
       - Firenze
       - Napoli
@@ -66,7 +76,6 @@ components:
       - Slovacchia
       - Scandinavia
       - Islanda
-      - Australia
   time:             # 15, giorni lavorativi alla scadenza
     max: 15
     bands:
@@ -79,11 +88,21 @@ components:
     max: 10
     fields: [deadline_at, participation, estimated_value, documents, cig]
     points_each: 2
-  proximity:        # 5, provincia della stazione appaltante rispetto alla sede T85
+  proximity:        # 5, vicinanza della scuola/stazione appaltante alla sede T85 (Udine)
     max: 5
     home_province: UD     # sede Turismo 85: Udine (confermato 2026-12-08)
     home_region: FVG
-    rules:
-      - {when: "province == home_province", points: 5}
-      - {when: "region == home_region", points: 3}
-      - {when: "region in [FVG, VEN, LOM]", points: 1}
+    # punti per provincia, in ordine di distanza da Udine; le altre province pilota valgono 1
+    province_points:
+      UD: 5
+      PN: 4
+      GO: 4
+      TS: 4
+      TV: 3
+      VE: 3
+      BL: 3
+      PD: 2
+      VI: 2
+      RO: 2
+      VR: 2
+    pilot_region_points: 1

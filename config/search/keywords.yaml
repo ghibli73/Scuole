@@ -5,12 +5,14 @@ categories:
                        "gita scolastica", "gite scolastiche", "visita d'istruzione", "visite di istruzione", "viaggio studio",
                        "viaggi studio", "viaggio di integrazione culturale", "uscite didattiche plurigiornaliere"]
   uscita_didattica: ["uscita didattica", "uscite didattiche", "visita guidata", "visite guidate", "escursione"]
-  stage_linguistico: ["stage linguistico", "stage linguistici", "soggiorno linguistico", "corso di lingua all'estero",
+  stage_linguistico: ["stage linguistico", "stage linguistici", "soggiorno linguistico", "soggiorni linguistici",
+                      "corso di lingua all'estero", "corsi di lingua all'estero", "vacanze studio",
                       "vacanza studio", "english camp", "summer camp"]
   soggiorno_studio: ["soggiorno studio", "soggiorni studio", "scambio culturale", "scambi culturali", "gemellaggio"]
   campo_scuola: ["campo scuola", "campi scuola", "campo scuola natura", "scuola natura", "orienteering"]
   settimana_bianca: ["settimana bianca", "settimana azzurra", "corso di sci", "lezioni di sci", "snowboard"]
-  mobilita_erasmus: ["erasmus", "ka121", "ka122", "ka229", "mobilita studenti", "mobilita alunni", "job shadowing"]
+  mobilita_erasmus: ["erasmus", "erasmus plus", "ka121", "ka122", "ka229", "ka1", "mobilita studenti", "mobilita alunni",
+                     "mobilita individuale", "mobilita di gruppo", "job shadowing", "accreditamento erasmus"]
   pcto_estero: ["pcto all'estero", "alternanza scuola lavoro all'estero", "tirocinio all'estero"]
   trasporto: ["noleggio pullman", "noleggio autobus", "servizio di trasporto alunni per uscite", "bus con conducente",
               "trasporto per viaggi"]

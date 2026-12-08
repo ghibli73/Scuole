@@ -12,15 +12,17 @@ from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-d"
+RULESET_VERSION = "2026.12-e"
 
-# Ordine di preferenza quando il testo contiene piu categorie: il viaggio vero prevale sui servizi.
-CATEGORY_PRIORITY = ["viaggio_istruzione", "stage_linguistico", "soggiorno_studio", "mobilita_erasmus",
-                     "pcto_estero", "campo_scuola", "settimana_bianca", "uscita_didattica", "trasporto",
+# Ordine di preferenza quando il testo contiene piu categorie (priorita del committente: prima i soggiorni
+# linguistici, poi Erasmus e mobilita, poi i viaggi di istruzione; i servizi per ultimi).
+CATEGORY_PRIORITY = ["stage_linguistico", "soggiorno_studio", "mobilita_erasmus", "pcto_estero",
+                     "viaggio_istruzione", "campo_scuola", "settimana_bianca", "uscita_didattica", "trasporto",
                      "servizi_accessori"]
 SERVICE_ONLY = {"trasporto", "servizi_accessori"}
 # Categorie che per definizione riguardano la scuola: non serve un altro segnale sul destinatario.
-SCHOOL_BY_DEFINITION = {"viaggio_istruzione", "uscita_didattica", "campo_scuola", "pcto_estero", "mobilita_erasmus"}
+SCHOOL_BY_DEFINITION = {"viaggio_istruzione", "uscita_didattica", "campo_scuola", "pcto_estero", "mobilita_erasmus",
+                        "stage_linguistico"}
 
 CPV_CATEGORY = {
     "63516000": "viaggio_istruzione", "63510000": "viaggio_istruzione", "63511000": "viaggio_istruzione",

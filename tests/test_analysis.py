@@ -86,8 +86,8 @@ def test_score_full_example_is_deterministic():
     s = scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, has_documents=True,
                       has_cig=True, now=NOW)
     assert (s["relevance"], s["value"], s["t85_fit"], s["time"], s["completeness"], s["proximity"]) == \
-        (30, 12, 14, 15, 10, 5)
-    assert scoring.total(s) == 86
+        (24, 12, 14, 15, 10, 5)
+    assert scoring.total(s) == 80
     assert s == scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, has_documents=True,
                               has_cig=True, now=NOW)
 
@@ -97,7 +97,7 @@ def test_score_components_stay_within_bounds():
                               deadline_at=None, region="LOM", province="MI"),
                       category="trasporto", is_relevant=True, now=NOW)
     assert (s["relevance"], s["value"], s["t85_fit"], s["time"], s["completeness"], s["proximity"]) == \
-        (8, 6, 0, 0, 0, 1)
+        (6, 6, 0, 0, 0, 1)
 
 
 def test_consip_order_zero_fit_and_not_relevant_zero():
@@ -107,11 +107,31 @@ def test_consip_order_zero_fit_and_not_relevant_zero():
     assert scoring.total(s) == 0
 
 
-def test_t85_destinations_bonus(monkeypatch):
-    cfg = scoring.config()
-    monkeypatch.setitem(cfg["components"]["t85_fit"], "t85_destinations", ["Roma"])
+def test_destinations_bonus_language_first():
+    s = scoring.score(_tender(), category="stage_linguistico", is_relevant=True, destinations=["Malta", "Roma"],
+                      now=NOW)
+    assert s["t85_fit"] == 20 and s["relevance"] == 30  # 8 + 6 + 8 = 22, limitato a 20
     s = scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, destinations=["Roma"], now=NOW)
-    assert s["t85_fit"] == 20  # 8 + 6 + 8 = 22, limitato a 20
+    assert s["t85_fit"] == 18  # 8 + 6 + 4
+
+
+def test_priority_language_then_erasmus_then_trips():
+    rel = {c: scoring._relevance(c, True) for c in ("stage_linguistico", "mobilita_erasmus", "viaggio_istruzione")}
+    assert rel["stage_linguistico"] > rel["mobilita_erasmus"] > rel["viaggio_istruzione"]
+    c = classify({"title": "Viaggi di istruzione e stage linguistici a.s. 2026/27", "is_school_authority": True})
+    assert c.category == "stage_linguistico"
+
+
+def test_erasmus_outside_consip_is_relevant():
+    c = classify({"title": "Avviso per mobilita Erasmus+ KA1 studenti - servizi di viaggio e alloggio",
+                  "is_school_authority": True})
+    assert c.category == "mobilita_erasmus" and c.is_relevant and not c.consip_aq
+
+
+def test_proximity_to_udine():
+    pts = {p: scoring._proximity({"province": p, "region": r})[0]
+           for p, r in (("UD", "FVG"), ("TS", "FVG"), ("TV", "VEN"), ("VR", "VEN"), ("MI", "LOM"))}
+    assert pts == {"UD": 5, "TS": 4, "TV": 3, "VR": 2, "MI": 1}
 
 
 # -- A6 documenti ---------------------------------------------------------------
@@ -336,5 +356,6 @@ def test_configured_t85_destinations_exist_in_gazetteer():
     import yaml
     names = {n for group in yaml.safe_load((Path(__file__).parent.parent / "config/search/destinations.yaml")
                                            .read_text()).values() for n in group}
-    wanted = scoring.config()["components"]["t85_fit"]["t85_destinations"]
+    fit = scoring.config()["components"]["t85_fit"]
+    wanted = fit["t85_destinations"] + fit["t85_language_destinations"]
     assert wanted and set(wanted) <= names
