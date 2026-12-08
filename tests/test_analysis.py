@@ -330,3 +330,11 @@ def test_alert_closed_when_tender_becomes_duplicate(aconn, monkeypatch):
     open_for_a = aconn.execute("SELECT count(*) FROM alerts WHERE tender_id = %s AND acknowledged_at IS NULL",
                                (a,)).fetchone()[0]
     assert open_for_a == 0
+
+
+def test_configured_t85_destinations_exist_in_gazetteer():
+    import yaml
+    names = {n for group in yaml.safe_load((Path(__file__).parent.parent / "config/search/destinations.yaml")
+                                           .read_text()).values() for n in group}
+    wanted = scoring.config()["components"]["t85_fit"]["t85_destinations"]
+    assert wanted and set(wanted) <= names

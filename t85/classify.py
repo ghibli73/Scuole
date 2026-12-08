@@ -12,7 +12,7 @@ from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-c"
+RULESET_VERSION = "2026.12-d"
 
 # Ordine di preferenza quando il testo contiene piu categorie: il viaggio vero prevale sui servizi.
 CATEGORY_PRIORITY = ["viaggio_istruzione", "stage_linguistico", "soggiorno_studio", "mobilita_erasmus",

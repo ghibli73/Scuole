@@ -1,5 +1,5 @@
 # Punteggio commerciale deterministico 0-100 (sez. 8). Stessi input = stesso punteggio.
-version: "2026.12-a"
+version: "2026.12-b"
 components:
   relevance:        # 30
     max: 30
@@ -26,7 +26,41 @@ components:
       - {when: "notice_type in [indagine_mercato, manifestazione_interesse, richiesta_preventivi]", points: 6}
       - {when: "notice_type == bando", points: 4}
       - {when: "destinations match t85_destinations", points: 8}
-    t85_destinations: []   # da compilare con il committente (sez. 2 FASE 2, decisione aperta)
+    # Indicazione del committente (2026-12-08): "destinazioni tipiche dei viaggi di istruzione e soggiorni
+    # linguistici all'estero". Nomi come in config/search/destinations.yaml.
+    t85_destinations:
+      # soggiorni e stage linguistici all'estero
+      - Londra
+      - Irlanda
+      - Malta
+      - Scozia
+      - Parigi
+      - Francia
+      - Spagna
+      - Germania
+      - Austria
+      - Stati Uniti
+      - Canada
+      # mete tipiche dei viaggi di istruzione
+      - Roma
+      - Firenze
+      - Napoli
+      - Venezia
+      - Torino
+      - Trieste
+      - Toscana
+      - Puglia
+      - Sicilia
+      - Matera
+      - Praga
+      - Budapest
+      - Cracovia
+      - Amsterdam
+      - Belgio
+      - Grecia
+      - Slovenia
+      - Croazia
+      - Portogallo
   time:             # 15, giorni lavorativi alla scadenza
     max: 15
     bands:
