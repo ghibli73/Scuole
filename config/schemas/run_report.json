@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rapporto di esecuzione job (A0)",
+  "type": "object",
+  "required": ["job_name", "agent_code", "status", "started_at"],
+  "properties": {
+    "job_name": {"type": "string"}, "agent_code": {"type": "string", "pattern": "^A[0-8]$"},
+    "status": {"enum": ["running", "success", "partial", "failed", "skipped"]},
+    "started_at": {"type": "string", "format": "date-time"}, "finished_at": {"type": ["string", "null"], "format": "date-time"},
+    "items_seen": {"type": "integer", "minimum": 0}, "items_new": {"type": "integer", "minimum": 0},
+    "items_updated": {"type": "integer", "minimum": 0}, "error_count": {"type": "integer", "minimum": 0},
+    "cursor": {"type": ["object", "null"]}, "errors": {"type": "array", "items": {"type": "string"}}
+  }
+}

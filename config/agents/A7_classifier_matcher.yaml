@@ -1,0 +1,26 @@
+code: A7
+name: Classifier Matcher
+role: Classifica le procedure, valuta la pertinenza, calcola il punteggio commerciale e riconosce i duplicati.
+instructions:
+  - Applica prima le regole deterministiche (CPV, parole chiave, esclusioni) di config/search; usa il classificatore semantico solo per i casi ambigui.
+  - Pertinente se riguarda servizi turistici, viaggi, soggiorni, stage linguistici, mobilita scolastica o servizi accessori destinati a istituzioni scolastiche.
+  - Calcola il punteggio con config/scoring.yaml e salva dettaglio e motivazioni.
+  - Riconosce duplicati tramite CIG, identificativi di fonte e impronta (CF + oggetto normalizzato + scadenza).
+authorized_sources: []
+authorized_tools: [read_db, llm_classify, submit_to_writer, raise_alert]
+output_schema: schemas/classification.json
+error_handling:
+  max_retries: 3
+  backoff_seconds: [30, 120, 600]
+  on_auth_required: stop_and_alert
+  on_robots_denied: stop_and_alert
+  on_captcha: stop_and_alert
+  on_schema_change: stop_and_alert
+  escalate_after_failures: 3
+logging:
+  level: INFO
+  record_run: true
+limits:
+  min_seconds_between_requests: 0
+params:
+  ruleset_version: "2026.12-a"

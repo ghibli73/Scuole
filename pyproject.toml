@@ -1,0 +1,23 @@
+[project]
+name = "t85-school-tender-intelligence"
+version = "0.2.0"
+description = "Monitoraggio gare e opportunita pubbliche per viaggi di istruzione (Turismo 85)"
+requires-python = ">=3.11"
+dependencies = [
+  "psycopg[binary]>=3.2",
+  "PyYAML>=6.0",
+  "jsonschema>=4.22",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["t85"]

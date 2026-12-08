@@ -1,0 +1,14 @@
+# Pianificazione persistente (sez. 10). Orari in Europe/Rome. Eseguita dal worker, non da una sessione Claude.
+timezone: Europe/Rome
+jobs:
+  - {name: anac_pvl_scan,        agent: A1, cron: "15 */4 * * *",  source: anac_pvl}
+  - {name: ted_scan,             agent: A2, cron: "30 */4 * * *",  source: ted}
+  - {name: consip_watch,         agent: A3, cron: "0 */8 * * *",   source: consip_aq_viaggi}
+  - {name: schools_crawl,        agent: A4, cron: "0 2 * * *",     source: school_portals}
+  - {name: mim_registry_refresh, agent: A4, cron: "0 4 15 9,10 *", source: mim_anagrafe}
+  - {name: regional_scan,        agent: A5, cron: "0 3 * * *",     source: sintel}
+  - {name: regional_robots_recheck, agent: A5, cron: "0 5 1 * *",  source: null}
+  - {name: deadline_check,       agent: A8, cron: "45 */4 * * *",  source: null}
+  - {name: expiring_72h_check,   agent: A8, cron: "50 * * * *",    source: null}
+  - {name: archive_closed,       agent: A8, cron: "30 1 * * *",    source: null}
+  - {name: db_backup,            agent: A0, cron: "0 1 * * *",     source: null}

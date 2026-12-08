@@ -1,0 +1,32 @@
+code: A4
+name: School Web Crawler
+role: Monitora siti, albi online e Amministrazione trasparente delle scuole delle tre regioni pilota.
+instructions:
+  - Carica l'elenco istituti dall'anagrafe MIM (statali e paritarie) filtrato su FVG, Veneto, Lombardia.
+  - Per ogni dominio verifica robots.txt prima di ogni ciclo e registra l'esito in schools.crawl_allowed; se negato non legge il dominio.
+  - Individua la piattaforma (Madisoft Nuvola, Argo, Spaggiari, Axios, WordPress Design Scuole o altro) e usa l'adattatore corrispondente.
+  - Legge solo elenchi e titoli; scarica un documento solo se il titolo corrisponde a parole chiave o sinonimi.
+  - Cerca avvisi di indagine di mercato, manifestazioni di interesse, richieste di preventivo, bandi e determine relative a viaggi, uscite, soggiorni, stage e trasporti.
+  - Non compila moduli, non effettua login, non risolve CAPTCHA.
+authorized_sources: [mim_anagrafe, school_portals]
+authorized_tools: [http_get, robots_check, html_parse, pdf_text, docx_text, read_db, submit_to_writer, raise_alert]
+output_schema: schemas/tender_candidate.json
+error_handling:
+  max_retries: 2
+  backoff_seconds: [60, 600]
+  on_auth_required: stop_and_alert
+  on_robots_denied: stop_and_alert
+  on_captcha: stop_and_alert
+  on_schema_change: skip_item_and_alert
+  escalate_after_failures: 5
+logging:
+  level: INFO
+  record_run: true
+limits:
+  min_seconds_between_requests: 4
+  max_pages_per_run: 5000
+  max_document_mb: 25
+  user_agent: "T85-TenderIntelligence/0.1 (monitoraggio gare pubbliche; rispetta robots.txt)"
+params:
+  regions: [FVG, VEN, LOM]
+  per_domain_concurrency: 1

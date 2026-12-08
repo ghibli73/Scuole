@@ -1,0 +1,20 @@
+# Codici CPV 2008 usati per la ricerca e per la pertinenza.
+# weight: contributo alla pertinenza (A7). verified: provato su PVL dal vivo.
+# Le descrizioni vanno riallineate al vocabolario ufficiale CPV in FASE 3.
+primary:
+  - {code: "63516000", label: "Servizi di gestione viaggi", weight: 1.0, verified: true}
+  - {code: "63510000", label: "Servizi di agenzie di viaggio e servizi affini", weight: 1.0, verified: false}
+  - {code: "63511000", label: "Organizzazione di viaggi tutto compreso", weight: 1.0, verified: false}
+  - {code: "63512000", label: "Vendita di biglietti di viaggio e servizi di viaggio tutto compreso", weight: 0.9, verified: false}
+  - {code: "63515000", label: "Servizi di viaggio", weight: 0.9, verified: false}
+  - {code: "79997000", label: "Servizi di organizzazione di viaggi d'affari", weight: 0.6, verified: false}
+  - {code: "80580000", label: "Corsi di lingue", weight: 0.7, verified: false}
+secondary:
+  - {code: "60172000", label: "Noleggio di autobus e pullman con autista", weight: 0.6, verified: true}
+  - {code: "60130000", label: "Servizi speciali di trasporto passeggeri su strada", weight: 0.5, verified: false}
+  - {code: "55110000", label: "Servizi alberghieri", weight: 0.6, verified: false}
+  - {code: "55210000", label: "Servizi di ostelli della gioventu", weight: 0.6, verified: false}
+  - {code: "55240000", label: "Servizi di centri e case vacanze", weight: 0.6, verified: false}
+  - {code: "63514000", label: "Servizi di guide turistiche", weight: 0.4, verified: false}
+# Prefissi interrogati su PVL (l'endpoint accetta prefissi da 3 a 8 cifre).
+pvl_prefixes: ["6351", "60172", "60130", "5511", "5521", "5524", "79997", "8058"]

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Avviso informativo su una fonte (A3, A5)",
+  "type": "object",
+  "required": ["source_code", "observed_at", "change", "url"],
+  "properties": {
+    "source_code": {"type": "string"}, "observed_at": {"type": "string", "format": "date-time"},
+    "change": {"type": "string"}, "url": {"type": "string", "pattern": "^https://"}
+  }
+}

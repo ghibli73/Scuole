@@ -1,0 +1,47 @@
+# Punteggio commerciale deterministico 0-100 (sez. 8). Stessi input = stesso punteggio.
+version: "2026.12-a"
+components:
+  relevance:        # 30
+    max: 30
+    rules:
+      - {when: "category in [viaggio_istruzione, stage_linguistico, soggiorno_studio, campo_scuola, settimana_bianca, pcto_estero, mobilita_erasmus]", points: 30}
+      - {when: "category == uscita_didattica", points: 22}
+      - {when: "category == servizi_accessori", points: 12}
+      - {when: "category == trasporto", points: 8}
+  value:            # 20, valore stimato in euro IVA esclusa
+    max: 20
+    bands:
+      - {min: 140000, points: 20}
+      - {min: 60000, points: 16}
+      - {min: 25000, points: 12}
+      - {min: 10000, points: 8}
+      - {min: 1, points: 4}
+    unknown: 6
+  t85_fit:          # 20
+    max: 20
+    rules:
+      - {when: "participation in [pec, email, piattaforma_telematica]", points: 6}
+      - {when: "participation == mepa", points: 6, note: "richiede abilitazione MePA di Turismo 85"}
+      - {when: "notice_type in [indagine_mercato, manifestazione_interesse, richiesta_preventivi]", points: 6}
+      - {when: "notice_type == bando", points: 4}
+      - {when: "destinations match t85_destinations", points: 8}
+    t85_destinations: []   # da compilare con il committente (sez. 2 FASE 2, decisione aperta)
+  time:             # 15, giorni lavorativi alla scadenza
+    max: 15
+    bands:
+      - {min_days: 15, points: 15}
+      - {min_days: 10, points: 12}
+      - {min_days: 5, points: 8}
+      - {min_days: 3, points: 4}
+      - {min_days: 0, points: 1}
+  completeness:     # 10, 2 punti per ciascun dato verificato
+    max: 10
+    fields: [deadline_at, participation, estimated_value, documents, cig]
+    points_each: 2
+  proximity:        # 5, provincia della stazione appaltante rispetto alla sede T85
+    max: 5
+    home_province: null   # da compilare con il committente
+    rules:
+      - {when: "province == home_province", points: 5}
+      - {when: "region == home_region", points: 3}
+      - {when: "region in [FVG, VEN, LOM]", points: 1}

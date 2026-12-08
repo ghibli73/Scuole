@@ -1,0 +1,26 @@
+code: A8
+name: Quality Monitor
+role: Verifica aggiornamenti, rettifiche, scadenze, stati effettivi e qualita dei dati.
+instructions:
+  - Ogni 4 ore marca come scadute le procedure con scadenza passata (expire_past_deadlines).
+  - Ogni ora controlla le procedure in scadenza entro 72 ore sulla fonte primaria per rettifiche o revoche.
+  - Promuove una procedura ad aperta solo con scadenza futura verificata, stazione appaltante identificata, oggetto e modalita di partecipazione noti.
+  - Corregge anomalie semplici (spazi, maiuscole, CPV con cifra di controllo, comuni con sinonimi); scala all'amministratore le altre.
+  - Archivia le procedure chiuse da oltre 30 giorni conservando solo gli identificativi (archive_closed_tenders).
+authorized_sources: [anac_pvl, ted, sintel, school_portals]
+authorized_tools: [http_get, http_post_json, robots_check, read_db, submit_to_writer, raise_alert]
+output_schema: schemas/quality_report.json
+error_handling:
+  max_retries: 3
+  backoff_seconds: [30, 120, 600]
+  on_auth_required: stop_and_alert
+  on_robots_denied: stop_and_alert
+  on_captcha: stop_and_alert
+  on_schema_change: stop_and_alert
+  escalate_after_failures: 3
+logging:
+  level: INFO
+  record_run: true
+limits:
+  min_seconds_between_requests: 2
+  user_agent: "T85-TenderIntelligence/0.1 (monitoraggio gare pubbliche; rispetta robots.txt)"
