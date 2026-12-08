@@ -162,7 +162,18 @@ def document_links(html: str, base_url: str) -> list[dict]:
     return docs
 
 
-def entry_to_candidate(entry: BoardEntry, school: dict, source_code: str = "school_portals") -> dict | None:
+# Pagine-elenco di WordPress/Drupal (categorie, tag, archivi): non sono singoli avvisi (visto dal vivo 2026-12-08).
+LISTING_URL_RE = re.compile(r"/(argomento|category|categoria|categorie|tag|tags|archivio|archive|author|page)/", re.I)
+MAX_ENTRY_AGE_DAYS = 180   # voci piu vecchie restano spesso in bacheca ma non sono gare partecipabili
+
+
+def entry_to_candidate(entry: BoardEntry, school: dict, source_code: str = "school_portals",
+                       today: datetime | None = None) -> dict | None:
+    if LISTING_URL_RE.search(urlsplit(entry.url).path):
+        return None
+    today = today or datetime.now()
+    if entry.published and (today - entry.published).days > MAX_ENTRY_AGE_DAYS:
+        return None
     m = match(f"{entry.title} {entry.category or ''}")
     if not m.relevant:
         return None

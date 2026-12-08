@@ -320,6 +320,10 @@ def job_documents(conn, run, state) -> dict:
             aw.record_document_failure(doc_id, "skipped", f"testo non estraibile: {type(exc).__name__}: {exc}",
                                        retry=False)
             continue
+        if docs.looks_scanned(len(content), pages):
+            aw.record_document_failure(doc_id, "skipped", "PDF scansionato: il testo e un'immagine, "
+                                       "da leggere a mano (OCR non disponibile)", retry=False)
+            continue
         text = "\n\f".join(pages)
         fields = docs.analyze(pages)
         conflicts = aw.apply_document(doc_id, mime=resp.headers.get("content-type"), size=len(content),
@@ -346,18 +350,31 @@ def job_classify(conn, run, state) -> dict:
                   EXISTS (SELECT 1 FROM t85.documents d WHERE d.tender_id = t.id),
                   EXISTS (SELECT 1 FROM t85.tender_identifiers i WHERE i.tender_id = t.id AND i.scheme = 'CIG')
                   OR EXISTS (SELECT 1 FROM t85.tender_lots l WHERE l.tender_id = t.id AND l.cig IS NOT NULL),
-                  t.authority_id, t.status::text, t.first_seen_at, a.name
+                  t.authority_id, t.status::text, t.first_seen_at, a.name, t.published_at, t.primary_source_url,
+                  (SELECT code FROM t85.sources WHERE id = t.primary_source_id)
            FROM t85.tenders t JOIN t85.authorities a ON a.id = t.authority_id
            WHERE t.status = ANY(%s)""", (list(ACTIVE_STATUSES),)).fetchall()
     now = datetime.now(timezone.utc)
     cols = ("id", "title", "description", "cpv_codes", "notice_type", "participation", "estimated_value",
             "deadline_at", "deadline_verified", "region", "province", "destinations", "is_school_authority",
-            "has_documents", "has_cig", "authority_id", "status", "first_seen_at", "authority_name")
+            "has_documents", "has_cig", "authority_id", "status", "first_seen_at", "authority_name",
+            "published_at", "source_url", "source_code")
     results = []
     for row in rows:
         t = dict(zip(cols, row))
         run.items_seen += 1
-        results.append((t, classify(t)))
+        c = classify(t)
+        if c.is_relevant and t["source_code"] == "school_portals":
+            # stesse regole del crawler (FASE 7): voci vecchie e pagine-elenco non sono gare partecipabili
+            from t85.connectors.schools import LISTING_URL_RE, MAX_ENTRY_AGE_DAYS
+            from urllib.parse import urlsplit
+            if t["published_at"] and (now - t["published_at"]).days > MAX_ENTRY_AGE_DAYS:
+                c.is_relevant = False
+                c.reasons = c.reasons + [f"avviso pubblicato il {t['published_at']:%d/%m/%Y}: troppo vecchio"]
+            elif LISTING_URL_RE.search(urlsplit(t["source_url"] or "").path):
+                c.is_relevant = False
+                c.reasons = c.reasons + ["pagina-elenco del sito, non un singolo avviso"]
+        results.append((t, c))
 
     # Duplicati tra fonti (es. stesso bando su PVL e TED): stessa stazione appaltante e stesso giorno
     # di scadenza (per nome normalizzato: TED non riporta il codice fiscale). Resta la scheda piu completa (aperta, poi scadenza verificata, poi la prima vista).

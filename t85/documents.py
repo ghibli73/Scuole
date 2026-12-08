@@ -37,6 +37,8 @@ PEC_RE = re.compile(r"\b[\w.+-]+@(?:pec|cert|postacert|legalmail|pec\.istruzione
                     r"\b[\w.+-]+@pec\.istruzione\.it\b", re.IGNORECASE)
 MEPA_RE = re.compile(r"\b(me\.?pa|mercato elettronico della p(?:ubblica)?\.?\s?a|acquistinretepa|"
                      r"trattativa diretta|richiesta di offerta \(rdo\)|\brdo\b)", re.IGNORECASE)
+SUBMISSION_CONTEXT = re.compile(r"offert|preventiv|istanz|domand|candidatur|manifestazion|pervenire|"
+                                r"inviat|trasmess|presentat|invio|trasmission", re.IGNORECASE)
 PLATFORM_RE = re.compile(r"piattaforma (?:telematica|di e-procurement|digitale di approvvigionamento)",
                          re.IGNORECASE)
 VALUE_RE = re.compile(r"(importo|valore|base d['’]asta|spesa|budget)[^€\d\n]{0,80}?(?:€|euro|eur)\s*"
@@ -52,6 +54,12 @@ RECTIFICATION_RE = re.compile(r"\b(rettifica|errata corrige|proroga (?:dei|del) 
 
 class AnalysisInvalid(ValueError):
     pass
+
+
+def looks_scanned(content_size: int, pages: list[str]) -> bool:
+    """PDF da scanner: pochissimo testo rispetto alle pagine (es. solo il timbro di firma digitale)."""
+    chars = sum(len(p.strip()) for p in pages)
+    return content_size > 50_000 and chars < 150 * max(1, len(pages)) and chars < 1500
 
 
 # -- testo ------------------------------------------------------------------
@@ -146,11 +154,15 @@ def analyze(pages: list[str]) -> dict:
         m = MEPA_RE.search(text)
         if m:
             put("participation", "mepa", i, text, m.start(), m.end())
-        m = PEC_RE.search(text)
-        if m:
-            put("participation_address", m.group(0).lower(), i, text, m.start(), m.end())
-            if "participation" not in fields:
-                put("participation", "pec", i, text, m.start(), m.end())
+        # Una PEC vale come modalita di partecipazione solo se vicina a parole sull'invio delle offerte:
+        # l'indirizzo nell'intestazione della scuola non basta (visto dal vivo 2026-12-08).
+        for m in PEC_RE.finditer(text):
+            window = text[max(0, m.start() - 250): m.end() + 120]
+            if SUBMISSION_CONTEXT.search(window):
+                put("participation_address", m.group(0).lower(), i, text, m.start(), m.end())
+                if "participation" not in fields:
+                    put("participation", "pec", i, text, m.start(), m.end())
+                break
         m = PLATFORM_RE.search(text)
         if m:
             put("participation", "piattaforma_telematica", i, text, m.start(), m.end())
