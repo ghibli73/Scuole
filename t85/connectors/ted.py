@@ -83,10 +83,28 @@ def _date_iso(value: Any) -> str | None:
     return d.isoformat() if d else None
 
 
+def notice_kind(value: Any) -> str | None:
+    """Tipo di avviso eForms -> tipo interno. None = da ignorare (preinformazione: non si partecipa).
+    cn-* bando; can-*, veat = gia aggiudicato; corr = rettifica."""
+    nt = (_first_text(value) or "").lower()
+    if not nt or nt.startswith(("cn-", "subco")):
+        return "bando"
+    if nt.startswith("can-") or nt == "veat":
+        return "esito"
+    if nt.startswith("corr"):
+        return "rettifica"
+    if nt.startswith("pin-"):
+        return None
+    return "altro"
+
+
 def parse_notice(n: dict) -> dict | None:
     pn = n.get("publication-number")
     if not pn:
         raise SchemaChanged("publication-number mancante")
+    kind = notice_kind(n.get("notice-type"))
+    if kind is None:
+        return None
     places = [str(p) for p in _as_list(n.get("place-of-performance"))]
     region = next((NUTS_REGION[p[:4]] for p in places if p[:4] in NUTS_REGION), None)
     deadlines = [datetime.fromisoformat(d) for d in (_date_iso(x) for x in _as_list(n.get("deadline-receipt-tender-date-lot"))) if d]
@@ -109,7 +127,7 @@ def parse_notice(n: dict) -> dict | None:
         "fetched_at": now_iso(),
         "raw_sha256": raw_hash(n),
         "title": title,
-        "notice_type": "bando",
+        "notice_type": kind,
         "authority": {"name": buyer},
         "published_at": _date_iso(n.get("publication-date")),
         "deadline_at": deadline.isoformat() if deadline else None,

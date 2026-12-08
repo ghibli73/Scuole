@@ -14,7 +14,7 @@ from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-f"
+RULESET_VERSION = "2026.12-g"
 
 # Ordine di preferenza quando il testo contiene piu categorie (priorita del committente: prima i soggiorni
 # linguistici, poi Erasmus e mobilita, poi i viaggi di istruzione; i servizi per ultimi).
@@ -101,6 +101,9 @@ def classify(tender: dict) -> Classification:
 
     if m.excluded_by:
         return Classification("non_pertinente", False, 0.9, [f"esclusione: '{m.excluded_by}'"], consip_aq, dests)
+    awarded = awarded_reason(tender.get("title"))
+    if awarded:
+        return Classification("non_pertinente", False, 0.85, [awarded], consip_aq, dests)
 
     kw_cats = [c for c in CATEGORY_PRIORITY if c in m.categories]
     cpv_cat = _cpv_category(tender.get("cpv_codes") or [])
@@ -132,7 +135,9 @@ def classify(tender: dict) -> Classification:
                               reasons + ["non risulta destinato a scuole o studenti"], consip_aq, dests)
     reasons.append("stazione appaltante scolastica" if is_school else f"destinatari scolastici: '{signal}'")
     if consip_aq:
-        reasons.append("ordinativo su Accordo Quadro Consip: Turismo 85 non e nell'AQ")
+        # utente 2026-12-08: gli ordinativi su AQ Consip sono gia affidati agli aggiudicatari, fuori portata
+        return Classification(category, False, 0.9, reasons + ["ordinativo su Accordo Quadro Consip: gia affidato, "
+                              "Turismo 85 non e nell'AQ"], consip_aq, dests)
     if dests:
         reasons.append(f"destinazioni: {', '.join(dests)}")
     return Classification(category, True, confidence, reasons, consip_aq, dests)
@@ -189,4 +194,21 @@ def school_entry_problem(title: str | None, description: str | None, today: date
         return past
     if not has_deadline and not any(_has(full, s) for s in signals):
         return "nessun segno di procedura di acquisto (avviso, preventivi, affidamento...): pagina informativa"
+    return None
+
+
+@lru_cache
+def _award_lists():
+    kw = load_yaml("search/keywords.yaml")
+    return ([norm_text(t) for t in kw.get("awarded_signals", [])],
+            [norm_text(t) for t in kw.get("open_call_signals", [])])
+
+
+def awarded_reason(title: str | None) -> str | None:
+    """Titolo di un atto di affidamento o aggiudicazione (gara gia affidata), se non invita a presentare offerte."""
+    head = norm_text(title).replace("'", " ")   # "l'affidamento diretto"
+    awarded, open_call = _award_lists()
+    hit = next((a for a in awarded if _has(head, a)), None)
+    if hit and not any(_has(head, o) for o in open_call):
+        return f"gia affidata ('{hit}'): non e piu possibile partecipare"
     return None

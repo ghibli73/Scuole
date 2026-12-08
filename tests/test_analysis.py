@@ -57,8 +57,30 @@ def test_strong_exclusion_wins():
 
 
 def test_consip_order_flag():
+    # utente 2026-12-08: ordinativi Consip e gare gia affidate vanno scartati
     c = classify({"title": "Viaggio di istruzione, adesione all'accordo quadro Consip", "is_school_authority": True})
-    assert c.consip_aq and c.is_relevant
+    assert c.consip_aq and not c.is_relevant
+    c = classify({"title": "Viaggi di istruzione a.s. 2026/27", "description": "ordinativo di fornitura su AQ viaggi di istruzione",
+                  "is_school_authority": True})
+    assert c.consip_aq and not c.is_relevant and "Consip" in c.reasons[-1]
+
+
+def test_awarded_tenders_are_discarded():
+    from t85.classify import awarded_reason
+    for t in ("Decisione a contrarre per l'affidamento diretto del servizio di soggiorno linguistico",
+              "Determina di affidamento viaggio di istruzione a Vienna", "Aggiudicazione servizio viaggi di istruzione",
+              "Trattativa diretta MePA viaggio di istruzione Roma"):
+        assert awarded_reason(t), t
+    for t in ("Avviso di indagine di mercato per l'affidamento diretto del viaggio di istruzione",
+              "Affidamento diretto previa richiesta di preventivi viaggio di istruzione",
+              "Procedura aperta telematica viaggi di istruzione", "Richiesta preventivi viaggio di istruzione a Roma"):
+        assert not awarded_reason(t), t
+
+
+def test_ted_notice_types():
+    from t85.connectors.ted import notice_kind
+    assert notice_kind("cn-standard") == "bando" and notice_kind("can-standard") == "esito"
+    assert notice_kind("veat") == "esito" and notice_kind("pin-only") is None and notice_kind("corr") == "rettifica"
 
 
 def test_destinations_gazetteer():
@@ -527,3 +549,15 @@ def test_pdf_text_with_nul_is_cleaned_and_bad_document_does_not_stop_others(acon
     jobs_mod.job_documents(aconn, run, {})
     st = dict(aconn.execute("SELECT source_url, extraction_status FROM documents").fetchall())
     assert st["https://a.example.it/1.pdf"] == "skipped" and st["https://b.example.it/2.pdf"] == "ok"
+
+
+def test_undated_old_or_ted_without_deadline_not_shown(aconn, monkeypatch):
+    old = _insert(aconn, "u1", "Richiesta preventivi viaggio di istruzione a Roma")
+    tedx = _insert(aconn, "u2", "Servizi di organizzazione viaggi di istruzione", school=False)
+    aconn.execute("UPDATE tenders SET published_at = %s WHERE id = %s", (NOW - timedelta(days=200), old))
+    aconn.execute("UPDATE tenders SET primary_source_id = (SELECT id FROM sources WHERE code = 'ted') WHERE id = %s",
+                  (tedx,))
+    monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    notes = dict(aconn.execute("SELECT id, relevance_note FROM tenders WHERE is_relevant IS FALSE").fetchall())
+    assert "troppo vecchio" in notes[old] and "TED" in notes[tedx]

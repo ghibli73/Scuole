@@ -66,3 +66,13 @@ school_entry_exclusions: ["rimborso", "rimborsi", "anticipo fondi", "anticipo", 
                           "informativa", "privacy", "il progetto", "erasmus days", "le nostre esperienze",
                           "esperienze", "diario di bordo", "galleria", "fotografie", "acquisto magliette",
                           "acquisto software", "aggiudicazione", "esito", "decreto di aggiudicazione"]
+# Gare gia affidate (utente 2026-12-08: "le gare ormai affidate non sono alla portata, vanno scartate").
+# Valgono sul titolo, salvo che il titolo inviti ancora a presentare offerte.
+awarded_signals: ["affidamento diretto", "aggiudicazione", "aggiudicato", "aggiudicata", "affidato", "affidata",
+                  "determina di affidamento", "determina affidamento", "decreto di affidamento",
+                  "trattativa diretta", "ordinativo", "adesione", "esito", "contratto stipulato", "stipula"]
+open_call_signals: ["indagine di mercato", "manifestazione di interesse", "manifestazioni di interesse",
+                    "avviso esplorativo", "avviso pubblico", "richiesta di preventivo", "richiesta di preventivi",
+                    "richiesta preventivi", "richiesta di offerta", "lettera di invito", "invito a presentare",
+                    "bando di gara", "procedura aperta", "procedura negoziata", "previa consultazione",
+                    "previa indagine", "previa richiesta"]
