@@ -1,6 +1,6 @@
 [project]
 name = "t85-school-tender-intelligence"
-version = "0.4.0"
+version = "0.5.0"
 description = "Monitoraggio gare e opportunita pubbliche per viaggi di istruzione (Turismo 85)"
 requires-python = ">=3.11"
 dependencies = [

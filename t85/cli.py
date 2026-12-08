@@ -247,6 +247,35 @@ def cmd_tenders(args) -> None:
         print("nessuna procedura" + ("" if args.all else " pertinente"))
 
 
+def cmd_dashboard(args) -> None:
+    from t85.web import serve
+
+    serve(_dsn(), host=args.host, port=args.port)
+
+
+def cmd_notify(args) -> None:
+    from datetime import datetime, timezone
+
+    from t85.notify import MailConfig, build_message, collect, daily_digest, render, send
+
+    conn = _connect()
+    cfg = MailConfig.from_env()
+    if args.preview:
+        subject, text, _ = render(collect(conn, None), cfg.dashboard_url if cfg else "http://localhost:8085",
+                                  datetime.now(timezone.utc))
+        print(subject, "\n", text, sep="\n")
+        return
+    if cfg is None:
+        raise SystemExit("Email non configurata: impostare T85_SMTP_USER, T85_SMTP_PASSWORD e T85_MAIL_TO in .env")
+    if args.test:
+        send(cfg, build_message(cfg, "T85 gare scuole: email di prova",
+                                "Se leggi questo messaggio, l'invio automatico funziona.",
+                                "<p>Se leggi questo messaggio, l'invio automatico funziona.</p>"))
+        print(f"Email di prova inviata a {len(cfg.recipients)} destinatari")
+        return
+    print(daily_digest(conn, cfg=cfg))
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="t85")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -282,6 +311,14 @@ def main(argv=None) -> None:
     tl.add_argument("--all", action="store_true", help="anche quelle non pertinenti")
     tl.add_argument("--why", action="store_true", help="mostra il motivo della classificazione")
     tl.set_defaults(fn=cmd_tenders)
+    db_ = sub.add_parser("dashboard", help="dashboard web locale")
+    db_.add_argument("--host", default="127.0.0.1")
+    db_.add_argument("--port", type=int, default=8085)
+    db_.set_defaults(fn=cmd_dashboard)
+    nt = sub.add_parser("notify", help="email giornaliera")
+    nt.add_argument("--test", action="store_true", help="invia solo un'email di prova")
+    nt.add_argument("--preview", action="store_true", help="mostra il riepilogo senza inviarlo")
+    nt.set_defaults(fn=cmd_notify)
     args = p.parse_args(argv)
     args.fn(args)
 

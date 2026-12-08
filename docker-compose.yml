@@ -1,6 +1,7 @@
-# T85 School Tender Intelligence – FASE 3
+# T85 School Tender Intelligence
 # db: PostgreSQL 16; app: comandi della riga di comando (migrazioni, connettori, prova dal vivo).
 # worker: scheduler permanente (A0) con tutti i lavori pianificati; riparte da solo dopo un riavvio.
+# dashboard: pagina web locale su http://localhost:8085 (solo da questo PC).
 services:
   db:
     image: postgres:16
@@ -25,6 +26,14 @@ services:
         condition: service_healthy
     environment:
       T85_DATABASE_URL: postgresql://t85_app:${POSTGRES_PASSWORD}@db:5432/t85
+      TZ: Europe/Rome
+      T85_SMTP_HOST: ${T85_SMTP_HOST:-smtp.gmail.com}
+      T85_SMTP_PORT: ${T85_SMTP_PORT:-587}
+      T85_SMTP_USER: ${T85_SMTP_USER:-}
+      T85_SMTP_PASSWORD: ${T85_SMTP_PASSWORD:-}
+      T85_MAIL_FROM: ${T85_MAIL_FROM:-}
+      T85_MAIL_TO: ${T85_MAIL_TO:-}
+      T85_DASHBOARD_URL: ${T85_DASHBOARD_URL:-http://localhost:8085}
     volumes:
       - ./backups:/backups
     profiles: ["tools"]
@@ -40,9 +49,29 @@ services:
       T85_DATABASE_URL: postgresql://t85_app:${POSTGRES_PASSWORD}@db:5432/t85
       T85_BACKUP_DIR: /backups
       TZ: Europe/Rome
+      T85_SMTP_HOST: ${T85_SMTP_HOST:-smtp.gmail.com}
+      T85_SMTP_PORT: ${T85_SMTP_PORT:-587}
+      T85_SMTP_USER: ${T85_SMTP_USER:-}
+      T85_SMTP_PASSWORD: ${T85_SMTP_PASSWORD:-}
+      T85_MAIL_FROM: ${T85_MAIL_FROM:-}
+      T85_MAIL_TO: ${T85_MAIL_TO:-}
+      T85_DASHBOARD_URL: ${T85_DASHBOARD_URL:-http://localhost:8085}
     volumes:
       - ./backups:/backups
     stop_grace_period: 60s
+
+  dashboard:
+    build: .
+    command: ["dashboard", "--host", "0.0.0.0", "--port", "8085"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      T85_DATABASE_URL: postgresql://t85_app:${POSTGRES_PASSWORD}@db:5432/t85
+      TZ: Europe/Rome
+    ports:
+      - "127.0.0.1:8085:8085"   # raggiungibile solo da questo PC
 
 volumes:
   pgdata:
