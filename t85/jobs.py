@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -50,18 +50,45 @@ def _municipality_lookup(conn: Connection):
     return lambda m: muni.get(norm_text(m))
 
 
+PVL_LOOKBACK_HOURS = 72
+PVL_MAX_LOOKBACK_HOURS = 24 * 60
+TED_LOOKBACK_DAYS = 7
+TED_MAX_LOOKBACK_DAYS = 90
+
+
+def catchup_window(state: dict, now: datetime, default: timedelta, cap: timedelta) -> timedelta:
+    """Finestra di ricerca: almeno quella standard, estesa fino all'ultima scansione riuscita (PC spento)."""
+    last = state.get("window_end")
+    if not last:
+        return default
+    try:
+        last_dt = datetime.fromisoformat(last)
+    except ValueError:
+        return default
+    # margine di 6 ore per gli avvisi pubblicati con data retroattiva
+    return min(max(default, now - last_dt + timedelta(hours=6)), cap)
+
+
 def job_anac_pvl(conn, run, state) -> dict:
+    now = datetime.now(timezone.utc)
+    window = catchup_window(state, now, timedelta(hours=PVL_LOOKBACK_HOURS),
+                            timedelta(hours=PVL_MAX_LOOKBACK_HOURS))
     cfs = {r[0] for r in conn.execute(
         "SELECT fiscal_code FROM t85.authorities WHERE is_school AND fiscal_code IS NOT NULL").fetchall()}
-    items = pvl.fetch(PoliteClient(min_interval=2), province_for_municipality=_municipality_lookup(conn),
+    items = pvl.fetch(PoliteClient(min_interval=2), now=now,
+                      lookback_hours=max(1, int(window.total_seconds() // 3600) + 1),
+                      province_for_municipality=_municipality_lookup(conn),
                       known_school_cf=lambda cf: cf in cfs)
     _submit_all(conn, run, items)
-    return {}
+    return {"window_end": now.isoformat(), "window_hours": round(window.total_seconds() / 3600)}
 
 
 def job_ted(conn, run, state) -> dict:
-    _submit_all(conn, run, ted.fetch(PoliteClient(min_interval=1)))
-    return {}
+    now = datetime.now(timezone.utc)
+    window = catchup_window(state, now, timedelta(days=TED_LOOKBACK_DAYS), timedelta(days=TED_MAX_LOOKBACK_DAYS))
+    _submit_all(conn, run, ted.fetch(PoliteClient(min_interval=1), now=now,
+                                     lookback_days=max(1, window.days + 1)))
+    return {"window_end": now.isoformat(), "window_days": window.days + 1}
 
 
 def job_consip_watch(conn, run, state) -> dict:

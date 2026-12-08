@@ -208,3 +208,44 @@ def test_school_year():
     assert jobs_mod.school_year_for(datetime(2026, 12, 8)) == ("202627", "20260901")
     assert jobs_mod.school_year_for(datetime(2027, 3, 1)) == ("202627", "20260901")
     assert jobs_mod.school_year_for(datetime(2027, 9, 15)) == ("202728", "20270901")
+
+
+def test_catchup_window_after_pc_off():
+    from datetime import datetime, timedelta, timezone
+    from t85.jobs import catchup_window
+    now = datetime(2026, 12, 20, 8, tzinfo=timezone.utc)
+    d, cap = timedelta(hours=72), timedelta(days=60)
+    assert catchup_window({}, now, d, cap) == d
+    # ultima scansione 2 ore fa: finestra standard
+    assert catchup_window({"window_end": (now - timedelta(hours=2)).isoformat()}, now, d, cap) == d
+    # PC spento 10 giorni: la finestra copre tutto il periodo più il margine
+    w = catchup_window({"window_end": (now - timedelta(days=10)).isoformat()}, now, d, cap)
+    assert w == timedelta(days=10, hours=6)
+    # spento 6 mesi: limitata al massimo
+    assert catchup_window({"window_end": (now - timedelta(days=180)).isoformat()}, now, d, cap) == cap
+    assert catchup_window({"window_end": "rotto"}, now, d, cap) == d
+
+
+def test_pvl_job_extends_window(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import t85.jobs as j
+    seen = {}
+
+    def fake_fetch(client, **kw):
+        seen.update(kw)
+        return iter(())
+
+    class FakeConn:
+        def execute(self, *a, **k):
+            class R:
+                def fetchall(self_inner):
+                    return []
+            return R()
+
+    class FakeRun:
+        id = 1
+    monkeypatch.setattr(j.pvl, "fetch", fake_fetch)
+    last = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+    out = j.job_anac_pvl(FakeConn(), FakeRun(), {"window_end": last})
+    assert seen["lookback_hours"] >= 5 * 24 + 6
+    assert "window_end" in out
