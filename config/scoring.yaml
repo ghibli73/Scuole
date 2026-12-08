@@ -21,7 +21,8 @@ components:
     max: 20
     rules:
       - {when: "participation in [pec, email, piattaforma_telematica]", points: 6}
-      - {when: "participation == mepa", points: 6, note: "richiede abilitazione MePA di Turismo 85"}
+      - {when: "consip_aq_order", points: 0, note: "Turismo 85 non e nell'AQ Consip ID 2919: ordini AQ non partecipabili"}
+      - {when: "participation == mepa", points: 8, note: "Turismo 85 e abilitata MePA (confermato 2026-12-08)"}
       - {when: "notice_type in [indagine_mercato, manifestazione_interesse, richiesta_preventivi]", points: 6}
       - {when: "notice_type == bando", points: 4}
       - {when: "destinations match t85_destinations", points: 8}
@@ -40,7 +41,8 @@ components:
     points_each: 2
   proximity:        # 5, provincia della stazione appaltante rispetto alla sede T85
     max: 5
-    home_province: null   # da compilare con il committente
+    home_province: UD     # sede Turismo 85: Udine (confermato 2026-12-08)
+    home_region: FVG
     rules:
       - {when: "province == home_province", points: 5}
       - {when: "region == home_region", points: 3}

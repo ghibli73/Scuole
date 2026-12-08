@@ -3,52 +3,277 @@
   "title": "Candidato procedura (output A1, A2, A4, A5 verso il Database Writer)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["source_code", "external_id", "source_url", "fetched_at", "raw_sha256", "title", "authority"],
+  "required": [
+    "source_code",
+    "external_id",
+    "source_url",
+    "fetched_at",
+    "raw_sha256",
+    "title",
+    "authority"
+  ],
   "properties": {
-    "source_code": {"type": "string", "pattern": "^[a-z0-9_]+$"},
-    "external_id": {"type": "string", "minLength": 1},
-    "source_url": {"type": "string", "pattern": "^https://"},
-    "fetched_at": {"type": "string", "format": "date-time"},
-    "raw_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "title": {"type": "string", "minLength": 3},
-    "description": {"type": ["string", "null"]},
-    "notice_type": {"enum": ["bando", "indagine_mercato", "manifestazione_interesse", "richiesta_preventivi", "avviso_preinformazione", "rettifica", "esito", "modifica_contrattuale", "determina", "altro"]},
-    "procedure_type": {"type": ["string", "null"]},
+    "source_code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "external_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_url": {
+      "type": "string",
+      "pattern": "^https://"
+    },
+    "fetched_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "raw_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "notice_type": {
+      "enum": [
+        "bando",
+        "indagine_mercato",
+        "manifestazione_interesse",
+        "richiesta_preventivi",
+        "avviso_preinformazione",
+        "rettifica",
+        "esito",
+        "modifica_contrattuale",
+        "determina",
+        "altro"
+      ]
+    },
+    "procedure_type": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "authority": {
       "type": "object",
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "properties": {
-        "name": {"type": "string"},
-        "fiscal_code": {"type": ["string", "null"], "pattern": "^[0-9A-Z]{11,16}$"},
-        "mechanographic_code": {"type": ["string", "null"], "pattern": "^[A-Z0-9]{10}$"},
-        "municipality": {"type": ["string", "null"]}
+        "name": {
+          "type": "string"
+        },
+        "fiscal_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9A-Z]{11,16}$"
+        },
+        "mechanographic_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z0-9]{10}$"
+        },
+        "municipality": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
-    "published_at": {"type": ["string", "null"], "format": "date-time"},
-    "deadline_at": {"type": ["string", "null"], "format": "date-time"},
-    "participation": {"enum": ["mepa", "piattaforma_telematica", "pec", "email", "consegna_cartacea", "non_indicata"]},
-    "participation_url": {"type": ["string", "null"]},
-    "estimated_value": {"type": ["number", "null"], "minimum": 0},
-    "cpv_codes": {"type": "array", "items": {"type": "string", "pattern": "^[0-9]{8}(-[0-9])?$"}},
+    "published_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "deadline_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "participation": {
+      "enum": [
+        "mepa",
+        "piattaforma_telematica",
+        "pec",
+        "email",
+        "consegna_cartacea",
+        "non_indicata"
+      ]
+    },
+    "participation_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "estimated_value": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "cpv_codes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9]{8}(-[0-9])?$"
+      }
+    },
     "identifiers": {
       "type": "array",
-      "items": {"type": "object", "required": ["scheme", "value"], "properties": {
-        "scheme": {"enum": ["CIG", "PVL_AVVISO", "PVL_APPALTO", "TED_PN", "SINTEL_ID", "URL_SHA256", "PROTOCOLLO"]},
-        "value": {"type": "string", "minLength": 1}}}
+      "items": {
+        "type": "object",
+        "required": [
+          "scheme",
+          "value"
+        ],
+        "properties": {
+          "scheme": {
+            "enum": [
+              "CIG",
+              "PVL_AVVISO",
+              "PVL_APPALTO",
+              "TED_PN",
+              "SINTEL_ID",
+              "URL_SHA256",
+              "PROTOCOLLO"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     },
     "lots": {
       "type": "array",
-      "items": {"type": "object", "required": ["lot_number"], "properties": {
-        "lot_number": {"type": "string"}, "title": {"type": ["string", "null"]},
-        "cig": {"type": ["string", "null"], "pattern": "^[0-9A-Z]{10}$"},
-        "estimated_value": {"type": ["number", "null"], "minimum": 0},
-        "cpv_code": {"type": ["string", "null"]}, "destination": {"type": ["string", "null"]}}}
+      "items": {
+        "type": "object",
+        "required": [
+          "lot_number"
+        ],
+        "properties": {
+          "lot_number": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cig": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9A-Z]{10}$"
+          },
+          "estimated_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "cpv_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "destination": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
     },
-    "execution_place": {"type": ["string", "null"]},
+    "execution_place": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "documents": {
       "type": "array",
-      "items": {"type": "object", "required": ["url"], "properties": {
-        "url": {"type": "string", "pattern": "^https?://"}, "kind": {"type": "string"}, "filename": {"type": ["string", "null"]}}}
+      "items": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "pattern": "^https?://"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "filename": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "region": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "FVG",
+        "VEN",
+        "LOM",
+        "ALTRO",
+        null
+      ]
+    },
+    "province": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Z]{2}$"
+    },
+    "municipality": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "deadline_structured": {
+      "type": "boolean",
+      "description": "true se la scadenza viene da un campo strutturato della fonte ufficiale"
+    },
+    "raw": {
+      "type": "object",
+      "description": "Estratto grezzo della fonte, conservato solo per audit"
     }
   }
 }

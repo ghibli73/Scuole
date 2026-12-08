@@ -47,7 +47,7 @@ def test_all_required_tables_exist(conn):
 
 def test_sources_seeded_and_noncompliant_disabled(conn):
     rows = dict(conn.execute("SELECT code, enabled FROM sources").fetchall())
-    assert rows["anac_pvl"] and rows["ted"] and rows["sintel"]
+    assert rows["anac_pvl"] and rows["ted"] and rows["school_portals"] and not rows["sintel"]
     assert not rows["mepa_vetrina"] and not rows["apptel_veneto"] and not rows["eappalti_fvg"]
 
 
