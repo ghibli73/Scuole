@@ -362,6 +362,10 @@ def job_classify(conn, run, state) -> dict:
                "reasons": c.reasons, "duplicate_of": str(dup["id"]) if dup else None, "score": s}
         if aw.record_classification(out, destinations=c.destinations, run_id=run.id) == "new_version":
             run.items_updated += 1
+    # allerte "nuova opportunita" ancora aperte su schede ora scartate (es. duplicati): chiuse automaticamente
+    conn.execute("""UPDATE t85.alerts al SET acknowledged_at = now() FROM t85.tenders t
+                    WHERE al.tender_id = t.id AND al.kind = 'nuova_opportunita' AND al.acknowledged_at IS NULL
+                      AND t.is_relevant IS FALSE""")
     promoted = conn.execute("SELECT t85.promote_verified_tenders()").fetchone()[0]
     new = conn.execute(
         """SELECT id, title, authority_name, deadline_at, score_total FROM t85.v_operational_tenders

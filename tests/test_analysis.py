@@ -316,3 +316,17 @@ def test_xml_document_uses_xml_parser():
     pages = documents.extract_pages(b"<?xml version='1.0'?><avviso><testo>CIG Z1A2B3C4D5</testo></avviso>",
                                     "application/xml", "https://x/a.xml")
     assert documents.analyze(pages)["cig"]["value"] == "Z1A2B3C4D5"
+
+
+def test_alert_closed_when_tender_becomes_duplicate(aconn, monkeypatch):
+    dl = datetime(2027, 1, 25, 11, 0, tzinfo=timezone.utc)
+    a = _insert(aconn, "x1", "Viaggi di istruzione lotto unico", deadline=dl, verified=True, participation="mepa")
+    monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    b = _insert(aconn, "x0", "Viaggi di istruzione", deadline=dl, verified=True, participation="mepa")
+    aconn.execute("UPDATE tenders SET first_seen_at = now() - interval '1 day', status = 'aperta' WHERE id = %s", (b,))
+    aconn.execute("UPDATE authorities SET name = 'IC Uguale'")
+    jobs_mod.job_classify(aconn, FakeRun(), {})
+    open_for_a = aconn.execute("SELECT count(*) FROM alerts WHERE tender_id = %s AND acknowledged_at IS NULL",
+                               (a,)).fetchone()[0]
+    assert open_for_a == 0
