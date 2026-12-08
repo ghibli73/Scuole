@@ -437,3 +437,33 @@ def test_old_or_listing_school_entries_are_not_relevant(aconn, monkeypatch):
     assert rel[old] is False and rel[lst] is False and rel[ok] is True
     notes = dict(aconn.execute("SELECT id, relevance_note FROM tenders").fetchall())
     assert "troppo vecchio" in notes[old] and "pagina-elenco" in notes[lst]
+
+
+def test_schools_crawl_parallel_one_thread_per_site(aconn, db_dsn, monkeypatch):
+    import threading
+    aconn.execute("TRUNCATE schools CASCADE")
+    for i in range(6):
+        site = "https://condiviso.example.it" if i < 3 else f"https://s{i}.example.it"
+        aconn.execute("""INSERT INTO schools (mechanographic_code, name, is_state_school, region, province, website)
+                         VALUES (%s, %s, true, 'FVG', 'UD', %s)""", (f"UDIC00000{i}", f"IC {i}", site))
+    seen, lock = {}, threading.Lock()
+
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        with lock:
+            seen.setdefault(req.url.host, set()).add(threading.get_ident())
+        if req.url.host == "s5.example.it":
+            return httpx.Response(403)
+        return httpx.Response(200, text="<html><body>home</body></html>", headers={"content-type": "text/html"})
+    _patch_client(monkeypatch, handler)
+    monkeypatch.setenv("T85_DATABASE_URL", db_dsn)
+    monkeypatch.setattr(jobs_mod, "SCHOOLS_WORKERS", 4)
+    run = FakeRun()
+    run.count = lambda a: None
+    jobs_mod.job_schools(aconn, run, {})
+    assert all(len(t) == 1 for t in seen.values())          # mai due thread sullo stesso sito
+    assert len(seen) == 4
+    st = dict(aconn.execute("SELECT mechanographic_code, crawl_allowed FROM schools").fetchall())
+    assert st["UDIC000005"] is False and sum(v is True for v in st.values()) == 5
+    assert any("rifiuta" in e for e in run.errors)

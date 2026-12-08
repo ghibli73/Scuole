@@ -5,6 +5,7 @@ Le scritture sulle procedure passano sempre dal Database Writer o dalle funzioni
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import subprocess
@@ -38,6 +39,7 @@ BACKUP_DIR = Path(os.environ.get("T85_BACKUP_DIR", "/backups"))
 BACKUP_KEEP = int(os.environ.get("T85_BACKUP_KEEP", "14"))
 
 ROME = ZoneInfo("Europe/Rome")
+log = logging.getLogger(__name__)
 JobFn = Callable[[Connection, Run, dict], dict]
 
 
@@ -142,10 +144,109 @@ def _school_access_failure(conn, sid: int, code: str, exc: Exception, run) -> No
     run.error(f"{code}: {note}")
 
 
+SCHOOLS_WORKERS = int(os.environ.get("T85_SCHOOLS_WORKERS", "1"))
+SCHOOLS_PROGRESS_EVERY = 100
+
+
+class _ThreadRun:
+    """Contatori di un singolo thread, uniti al run principale alla fine (niente stato condiviso)."""
+
+    def __init__(self, run_id: int):
+        self.id = run_id
+        self.items_seen = self.items_new = self.items_updated = 0
+        self.errors: list[str] = []
+
+    def count(self, action: str) -> None:
+        self.items_seen += 1
+        if action == "created":
+            self.items_new += 1
+        elif action in ("updated", "closed"):
+            self.items_updated += 1
+
+    def error(self, message: str) -> None:
+        self.errors.append(message[:2000])
+
+
+def _discover_school(conn, client, sid, code, site, run) -> None:
+    try:
+        if not client.allowed(site):
+            raise RobotsDenied(site)
+        resp = client.get(site)
+        p = schools.discover(resp.text, str(resp.url), code)
+        conn.execute(
+            """UPDATE t85.schools SET crawl_allowed = true, albo_url = %s, trasparenza_url = %s,
+                   portal_vendor = %s, last_crawled_at = now(), crawl_failures = 0,
+                   crawl_note = CASE WHEN %s::text IS NULL AND %s::text IS NULL THEN 'albo non trovato nel sito'
+                                     ELSE 'ok' END
+               WHERE id = %s""",
+            (p.albo_url, p.trasparenza_url, p.vendor, p.albo_url, p.trasparenza_url, sid))
+    except Exception as exc:  # noqa: BLE001 – ogni esito e registrato sulla scuola
+        _school_access_failure(conn, sid, code, exc, run)
+
+
+def _crawl_school(conn, client, writer, sid, school, run) -> None:
+    try:
+        for cand in schools.crawl_school(client, school):
+            res = writer.submit(cand, run.id)
+            run.count(res.action)
+            if res.action == "invalid":
+                run.error(f"{school['mechanographic_code']}: {res.detail}")
+        conn.execute("UPDATE t85.schools SET last_crawled_at = now(), crawl_failures = 0 WHERE id = %s", (sid,))
+    except Exception as exc:  # noqa: BLE001
+        _school_access_failure(conn, sid, school["mechanographic_code"], exc, run)
+
+
+def _host_of(url: str | None) -> str:
+    from urllib.parse import urlsplit
+    return (urlsplit(url or "").netloc or "").lower().removeprefix("www.")
+
+
+def _in_parallel(run_id: int, items: list, host_key, work, workers: int, label: str) -> list[_ThreadRun]:
+    """Esegue work(conn, client, writer, item, trun) con piu thread. Le voci dello stesso sito vanno
+    allo stesso thread, una dopo l'altra: l'intervallo minimo per sito (Crawl-delay) resta rispettato."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import psycopg
+
+    groups: dict[str, list] = {}
+    for it in items:
+        groups.setdefault(host_key(it), []).append(it)
+    ordered = sorted(groups.values(), key=len, reverse=True)  # i siti con piu scuole partono per primi
+    done, lock, total = [0], threading.Lock(), len(items)
+    dsn = os.environ["T85_DATABASE_URL"]
+
+    def task(group):
+        trun = _ThreadRun(run_id)
+        with psycopg.connect(dsn, autocommit=True) as c:
+            c.execute("SET search_path = t85, public")
+            client, writer = PoliteClient(min_interval=4), DatabaseWriter(c)
+            for it in group:
+                work(c, client, writer, it, trun)
+                with lock:
+                    done[0] += 1
+                    if done[0] % SCHOOLS_PROGRESS_EVERY == 0 or done[0] == total:
+                        log.info("%s: %d/%d scuole", label, done[0], total)
+        return trun
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return list(ex.map(task, ordered))
+
+
+
+def _merge(run, truns: list[_ThreadRun]) -> None:
+    for t in truns:
+        run.items_seen += t.items_seen
+        run.items_new += t.items_new
+        run.items_updated += t.items_updated
+        for e in t.errors:
+            run.error(e)
+
+
 def job_schools(conn, run, state) -> dict:
     """A4: individua gli albi delle scuole non ancora esplorate, poi legge albi e trasparenza.
-    Ordine: scuole statali vicine alla sede di Udine per prime."""
-    client = PoliteClient(min_interval=4)
+    Ordine: scuole statali vicine alla sede di Udine per prime. Con T85_SCHOOLS_WORKERS > 1 lavora in
+    parallelo su siti diversi (prova generale), mai due richieste contemporanee allo stesso sito."""
     order = _proximity_order_sql()
     todo = conn.execute(
         f"""SELECT id, mechanographic_code, website FROM t85.schools
@@ -154,21 +255,15 @@ def job_schools(conn, run, state) -> dict:
                    AND last_crawled_at < now() - interval '30 days'))
             ORDER BY last_crawled_at NULLS FIRST, {order}, is_state_school DESC, id LIMIT %s""",
         (DISCOVER_PER_RUN,)).fetchall()
-    for sid, code, site in todo:
-        try:
-            if not client.allowed(site):
-                raise RobotsDenied(site)
-            resp = client.get(site)
-            p = schools.discover(resp.text, str(resp.url), code)
-            conn.execute(
-                """UPDATE t85.schools SET crawl_allowed = true, albo_url = %s, trasparenza_url = %s,
-                       portal_vendor = %s, last_crawled_at = now(), crawl_failures = 0,
-                       crawl_note = CASE WHEN %s::text IS NULL AND %s::text IS NULL THEN 'albo non trovato nel sito'
-                                         ELSE 'ok' END
-                   WHERE id = %s""",
-                (p.albo_url, p.trasparenza_url, p.vendor, p.albo_url, p.trasparenza_url, sid))
-        except Exception as exc:  # noqa: BLE001 – ogni esito e registrato sulla scuola
-            _school_access_failure(conn, sid, code, exc, run)
+    workers = SCHOOLS_WORKERS
+    if workers > 1:
+        _merge(run, _in_parallel(run.id, todo, lambda r: _host_of(r[2]),
+                                 lambda c, cl, w, r, tr: _discover_school(c, cl, r[0], r[1], r[2], tr),
+                                 workers, "ricerca albi"))
+    else:
+        client = PoliteClient(min_interval=4)
+        for sid, code, site in todo:
+            _discover_school(conn, client, sid, code, site, run)
 
     rows = conn.execute(
         f"""SELECT id, mechanographic_code, name, fiscal_code, region::text, province, municipality, albo_url,
@@ -177,18 +272,16 @@ def job_schools(conn, run, state) -> dict:
             ORDER BY {order}, last_crawled_at NULLS FIRST LIMIT %s""", (SCHOOLS_PER_RUN,)).fetchall()
     cols = ["mechanographic_code", "name", "fiscal_code", "region", "province", "municipality", "albo_url",
             "trasparenza_url"]
-    writer = DatabaseWriter(conn)
-    for r in rows:
-        sid, school = r[0], dict(zip(cols, r[1:]))
-        try:
-            for cand in schools.crawl_school(client, school):
-                res = writer.submit(cand, run.id)
-                run.count(res.action)
-                if res.action == "invalid":
-                    run.error(f"{school['mechanographic_code']}: {res.detail}")
-            conn.execute("UPDATE t85.schools SET last_crawled_at = now(), crawl_failures = 0 WHERE id = %s", (sid,))
-        except Exception as exc:  # noqa: BLE001
-            _school_access_failure(conn, sid, school["mechanographic_code"], exc, run)
+    items = [(r[0], dict(zip(cols, r[1:]))) for r in rows]
+    if workers > 1:
+        _merge(run, _in_parallel(run.id, items, lambda it: _host_of(it[1]["albo_url"] or it[1]["trasparenza_url"]),
+                                 lambda c, cl, w, it, tr: _crawl_school(c, cl, w, it[0], it[1], tr),
+                                 workers, "lettura albi"))
+    else:
+        client, writer = PoliteClient(min_interval=4), DatabaseWriter(conn)
+        for sid, school in items:
+            _crawl_school(conn, client, writer, sid, school, run)
+    log.info("scuole: %d esplorate, %d albi letti", len(todo), len(items))
     return {}
 
 

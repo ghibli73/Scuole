@@ -282,6 +282,38 @@ def cmd_quality(_args) -> None:
     print(as_text(report(_connect())))
 
 
+def cmd_full_test(args) -> None:
+    """Prova generale: tutte le fonti a pieno regime, tutte le scuole, finestre di ricerca lunghe.
+    Rispetta robots.txt e l'intervallo minimo per sito come le esecuzioni normali."""
+    import logging
+    import time
+
+    from t85 import jobs as jobs_mod
+    from t85.quality import as_text, report
+    from t85.scheduler import Scheduler
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    jobs_mod.PVL_LOOKBACK_HOURS = jobs_mod.PVL_MAX_LOOKBACK_HOURS      # 60 giorni
+    jobs_mod.TED_LOOKBACK_DAYS = jobs_mod.TED_MAX_LOOKBACK_DAYS        # 90 giorni
+    jobs_mod.DISCOVER_PER_RUN = jobs_mod.SCHOOLS_PER_RUN = 100_000     # tutte le scuole
+    jobs_mod.DOCUMENTS_PER_RUN = 100_000
+    jobs_mod.SCHOOLS_WORKERS = args.workers
+    sched = Scheduler(_dsn())
+    conn = _connect()
+    sched.sync(conn)
+    steps = ["anac_pvl_scan", "ted_scan", "consip_watch"] + ([] if args.skip_schools else ["schools_crawl"]) + \
+        ["documents_analyze", "classify_score", "deadline_check", "expiring_72h_check"]
+    for name in steps:
+        t0 = time.monotonic()
+        print(f"== {name} ...", flush=True)
+        result = sched.run_job(conn, name, manual=True)
+        row = conn.execute("""SELECT status, items_seen, items_new, error_count FROM monitoring_runs
+                              WHERE job_name = %s ORDER BY id DESC LIMIT 1""", (name,)).fetchone()
+        print(f"== {name}: {result} {row} in {(time.monotonic() - t0) / 60:.1f} min", flush=True)
+    print()
+    print(as_text(report(conn)))
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="t85")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -325,6 +357,10 @@ def main(argv=None) -> None:
     nt.add_argument("--test", action="store_true", help="invia solo un'email di prova")
     nt.add_argument("--preview", action="store_true", help="mostra il riepilogo senza inviarlo")
     nt.set_defaults(fn=cmd_notify)
+    ft = sub.add_parser("prova-generale", help="tutte le fonti e tutte le scuole, subito")
+    ft.add_argument("--workers", type=int, default=12, help="siti letti in parallelo (mai due sullo stesso sito)")
+    ft.add_argument("--skip-schools", action="store_true")
+    ft.set_defaults(fn=cmd_full_test)
     sub.add_parser("quality", help="rapporto di qualita (fonti, scuole, documenti, lavori)").set_defaults(fn=cmd_quality)
     args = p.parse_args(argv)
     args.fn(args)
