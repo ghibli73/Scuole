@@ -363,6 +363,7 @@ def job_backup(conn, run, state) -> dict:
 
 DOCUMENTS_PER_RUN = int(os.environ.get("T85_DOCUMENTS_PER_RUN", "60"))
 ACTIVE_STATUSES = ("da_verificare", "aperta", "sospesa")
+MAX_UNDATED_AGE_DAYS = 120   # procedura senza scadenza nota e pubblicata da oltre 4 mesi: non piu attuale
 
 
 def _https(url: str) -> str:
@@ -479,6 +480,14 @@ def job_classify(conn, run, state) -> dict:
                 if problem:
                     c.is_relevant = False
                     c.reasons = c.reasons + [problem]
+        if c.is_relevant and t["deadline_at"] is None:
+            # utente 2026-12-08: niente gare gia affidate o vecchie. Senza scadenza contano la fonte e la data.
+            if t["source_code"] == "ted":
+                c.is_relevant = False
+                c.reasons = c.reasons + ["avviso TED senza termine per le offerte: di solito e un esito, gia affidato"]
+            elif t["published_at"] and (now - t["published_at"]).days > MAX_UNDATED_AGE_DAYS:
+                c.is_relevant = False
+                c.reasons = c.reasons + [f"pubblicato il {t['published_at']:%d/%m/%Y} senza scadenza: troppo vecchio"]
         results.append((t, c))
 
     # Stessa scuola, stesso oggetto (es. "decisione a contrarre" ripubblicata o con errata corrige): una sola scheda.
