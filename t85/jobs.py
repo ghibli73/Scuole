@@ -6,19 +6,22 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
+import httpx
 from bs4 import BeautifulSoup
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from t85.alerts import raise_alert
 from t85.connectors import mim, pvl, schools, ted
-from t85.http import AccessError, PoliteClient
+from t85.http import (AccessError, AuthRequired, CaptchaDetected, PoliteClient, RobotsDenied,
+                      SourceUnreachable)
 from t85.normalize import norm_text
 from t85.runs import Run
 from t85.writer import DatabaseWriter
@@ -109,58 +112,83 @@ def job_consip_watch(conn, run, state) -> dict:
     return {"consip_hash": digest}
 
 
+def _proximity_order_sql() -> str:
+    """ORDER BY per vicinanza alla sede T85 (province_points di config/scoring.yaml): Udine per prima."""
+    from t85.scoring import config as scoring_config
+
+    pts = scoring_config()["components"]["proximity"]["province_points"]
+    cases = " ".join(f"WHEN '{p}' THEN {int(v)}" for p, v in pts.items() if re.fullmatch(r"[A-Z]{2}", p))
+    return f"(CASE province {cases} ELSE 0 END) DESC"
+
+
+def _school_access_failure(conn, sid: int, code: str, exc: Exception, run) -> None:
+    """Accesso negato (robots, login, CAPTCHA, 401/403): si rispetta e non si riprova.
+    Sito irraggiungibile o errore temporaneo: si riprova nelle notti successive, al massimo 3 volte."""
+    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+    if isinstance(exc, (RobotsDenied, AuthRequired, CaptchaDetected)) or status in (401, 403):
+        note = {RobotsDenied: "robots.txt non consente la lettura automatica",
+                AuthRequired: "richiede accesso con credenziali",
+                CaptchaDetected: "protetto da CAPTCHA"}.get(type(exc), f"il sito rifiuta le richieste automatiche ({status})")
+        conn.execute("""UPDATE t85.schools SET crawl_allowed = false, crawl_note = %s, last_crawled_at = now()
+                        WHERE id = %s""", (note + ": da consultare a mano", sid))
+    else:
+        note = f"non raggiungibile: {type(exc).__name__}" if isinstance(exc, (SourceUnreachable, httpx.TransportError)) \
+            else f"errore: {type(exc).__name__}"
+        if status == 404:
+            note = "pagina non trovata (404)"
+        conn.execute("""UPDATE t85.schools SET crawl_failures = crawl_failures + 1, crawl_note = %s,
+                            crawl_allowed = CASE WHEN crawl_failures + 1 >= 3 THEN false ELSE crawl_allowed END,
+                            last_crawled_at = now() WHERE id = %s""", (note, sid))
+    run.error(f"{code}: {note}")
+
+
 def job_schools(conn, run, state) -> dict:
-    """A4: individua gli albi delle scuole non ancora esplorate, poi legge albi e trasparenza."""
+    """A4: individua gli albi delle scuole non ancora esplorate, poi legge albi e trasparenza.
+    Ordine: scuole statali vicine alla sede di Udine per prime."""
     client = PoliteClient(min_interval=4)
+    order = _proximity_order_sql()
     todo = conn.execute(
-        """SELECT id, mechanographic_code, website FROM t85.schools
-           WHERE website IS NOT NULL AND (crawl_allowed IS NULL OR
-                 (crawl_allowed AND albo_url IS NULL AND trasparenza_url IS NULL
-                  AND last_crawled_at < now() - interval '30 days'))
-           ORDER BY last_crawled_at NULLS FIRST, id LIMIT %s""", (DISCOVER_PER_RUN,)).fetchall()
+        f"""SELECT id, mechanographic_code, website FROM t85.schools
+            WHERE website IS NOT NULL AND (crawl_allowed IS NULL OR
+                  (crawl_allowed AND albo_url IS NULL AND trasparenza_url IS NULL
+                   AND last_crawled_at < now() - interval '30 days'))
+            ORDER BY last_crawled_at NULLS FIRST, {order}, is_state_school DESC, id LIMIT %s""",
+        (DISCOVER_PER_RUN,)).fetchall()
     for sid, code, site in todo:
         try:
             if not client.allowed(site):
-                conn.execute("UPDATE t85.schools SET crawl_allowed = false, last_crawled_at = now() WHERE id = %s",
-                             (sid,))
-                continue
+                raise RobotsDenied(site)
             resp = client.get(site)
             p = schools.discover(resp.text, str(resp.url), code)
             conn.execute(
                 """UPDATE t85.schools SET crawl_allowed = true, albo_url = %s, trasparenza_url = %s,
-                       portal_vendor = %s, last_crawled_at = now() WHERE id = %s""",
-                (p.albo_url, p.trasparenza_url, p.vendor, sid))
-        except AccessError as exc:
-            conn.execute("UPDATE t85.schools SET crawl_allowed = false, last_crawled_at = now() WHERE id = %s", (sid,))
-            run.error(f"{code}: {type(exc).__name__}")
-        except Exception as exc:
-            conn.execute("UPDATE t85.schools SET last_crawled_at = now() WHERE id = %s", (sid,))
-            run.error(f"{code}: {type(exc).__name__}: {str(exc)[:200]}")
+                       portal_vendor = %s, last_crawled_at = now(), crawl_failures = 0,
+                       crawl_note = CASE WHEN %s::text IS NULL AND %s::text IS NULL THEN 'albo non trovato nel sito'
+                                         ELSE 'ok' END
+                   WHERE id = %s""",
+                (p.albo_url, p.trasparenza_url, p.vendor, p.albo_url, p.trasparenza_url, sid))
+        except Exception as exc:  # noqa: BLE001 – ogni esito e registrato sulla scuola
+            _school_access_failure(conn, sid, code, exc, run)
 
     rows = conn.execute(
-        """SELECT mechanographic_code, name, fiscal_code, region::text, province, municipality, albo_url,
-                  trasparenza_url FROM t85.schools
-           WHERE crawl_allowed AND (albo_url IS NOT NULL OR trasparenza_url IS NOT NULL)
-           ORDER BY (province = 'UD') DESC, last_crawled_at NULLS FIRST LIMIT %s""", (SCHOOLS_PER_RUN,)).fetchall()
+        f"""SELECT id, mechanographic_code, name, fiscal_code, region::text, province, municipality, albo_url,
+                   trasparenza_url FROM t85.schools
+            WHERE crawl_allowed AND (albo_url IS NOT NULL OR trasparenza_url IS NOT NULL)
+            ORDER BY {order}, last_crawled_at NULLS FIRST LIMIT %s""", (SCHOOLS_PER_RUN,)).fetchall()
     cols = ["mechanographic_code", "name", "fiscal_code", "region", "province", "municipality", "albo_url",
             "trasparenza_url"]
     writer = DatabaseWriter(conn)
     for r in rows:
-        school = dict(zip(cols, r))
+        sid, school = r[0], dict(zip(cols, r[1:]))
         try:
             for cand in schools.crawl_school(client, school):
                 res = writer.submit(cand, run.id)
                 run.count(res.action)
                 if res.action == "invalid":
                     run.error(f"{school['mechanographic_code']}: {res.detail}")
-            conn.execute("UPDATE t85.schools SET last_crawled_at = now() WHERE mechanographic_code = %s",
-                         (school["mechanographic_code"],))
-        except AccessError as exc:
-            conn.execute("UPDATE t85.schools SET crawl_allowed = false WHERE mechanographic_code = %s",
-                         (school["mechanographic_code"],))
-            run.error(f"{school['mechanographic_code']}: {type(exc).__name__}")
-        except Exception as exc:
-            run.error(f"{school['mechanographic_code']}: {type(exc).__name__}: {str(exc)[:200]}")
+            conn.execute("UPDATE t85.schools SET last_crawled_at = now(), crawl_failures = 0 WHERE id = %s", (sid,))
+        except Exception as exc:  # noqa: BLE001
+            _school_access_failure(conn, sid, school["mechanographic_code"], exc, run)
     return {}
 
 

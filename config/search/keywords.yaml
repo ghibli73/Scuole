@@ -28,7 +28,11 @@ school_authority_signals: ["istituto comprensivo", "istituto di istruzione super
                            "istituto professionale", "scuola secondaria", "scuola primaria", "convitto nazionale",
                            "educandato", "cpia", "direzione didattica", "i.c.", "i.i.s."]
 exclusions: ["trasporto scolastico quotidiano", "servizio di trasporto scolastico casa-scuola", "mensa scolastica",
-             "refezione", "pulizia", "concorso", "graduatoria docenti", "supplenze", "reclutamento"]
+             "refezione", "pulizia", "concorso", "graduatoria docenti", "supplenze", "reclutamento",
+             # atti interni sul personale, non gare per agenzie (visto dal vivo 2026-12-08: verbale Erasmus)
+             "verbale", "nomina commissione", "decreto di nomina", "nomina docenti", "valutazione candidature",
+             "selezione docenti", "selezione del personale", "candidature docenti", "avviso interno",
+             "incarico docenti", "graduatoria provvisoria", "graduatoria definitiva interna"]
 # Esclusioni deboli: valgono solo se il testo non contiene una categoria di viaggio vera e propria
 # (es. "trasporto scolastico" esclude lo scuolabus, ma non "trasporto scolastico per viaggi d'istruzione").
 weak_exclusions: ["trasporto scolastico", "scuolabus", "scuola bus", "trasporto alunni casa scuola",

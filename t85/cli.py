@@ -276,6 +276,12 @@ def cmd_notify(args) -> None:
     print(daily_digest(conn, cfg=cfg))
 
 
+def cmd_quality(_args) -> None:
+    from t85.quality import as_text, report
+
+    print(as_text(report(_connect())))
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="t85")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -319,6 +325,7 @@ def main(argv=None) -> None:
     nt.add_argument("--test", action="store_true", help="invia solo un'email di prova")
     nt.add_argument("--preview", action="store_true", help="mostra il riepilogo senza inviarlo")
     nt.set_defaults(fn=cmd_notify)
+    sub.add_parser("quality", help="rapporto di qualita (fonti, scuole, documenti, lavori)").set_defaults(fn=cmd_quality)
     args = p.parse_args(argv)
     args.fn(args)
 

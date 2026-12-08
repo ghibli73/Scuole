@@ -146,6 +146,13 @@ class Dashboard:
         try:
             if method == "GET" and path == "/":
                 return self._ok(start_response, self.list_page(parse_qs(environ.get("QUERY_STRING", ""))))
+            if method == "GET" and path == "/stato":
+                from t85.quality import as_text, report
+                with self._conn() as c:
+                    txt = as_text(report(c))
+                return self._ok(start_response, _page("Stato del sistema",
+                                f'<p><a href="/">← Torna all\'elenco</a></p><section><h2>Stato del sistema</h2>'
+                                f'<pre style="white-space:pre-wrap;font-size:13px">{e(txt)}</pre></section>'))
             if method == "GET" and path == "/salute":
                 with self._conn() as c:
                     c.execute("SELECT 1")
@@ -275,7 +282,7 @@ class Dashboard:
         filters = (f'<form class="filters" method="get"><input type="hidden" name="vista" value="{e(view)}">'
                    f'<select name="regione">{reg_opts}</select><select name="categoria">{cat_opts}</select>'
                    f'<button type="submit">Filtra</button>'
-                   f'<span class="meta">Ultimo aggiornamento: {_fmt_dt(last)}</span></form>')
+                   f'<span class="meta">Ultimo aggiornamento: {_fmt_dt(last)} · <a href="/stato">stato del sistema</a></span></form>')
         back = "/?" + urlencode({**base, "vista": view})
         cards = "".join(self._card(r, now, back) for r in rows) or \
             '<div class="empty">Nessuna gara in questo elenco.</div>'

@@ -202,3 +202,12 @@ def test_school_highlighted_in_dashboard_and_email(aconn, db_dsn):
                   "('nuova_opportunita', 'info', %s, 'x', 'n1')", (t1,))
     d = collect(aconn, None)
     assert d.new[0][3] == "IIS Malignani Udine · gara di REGIONE ESEMPIO"
+
+
+def test_quality_report_and_status_page(aconn, db_dsn):
+    from t85.quality import as_text, report
+    _tender(aconn, "a", "Stage linguistico")
+    txt = as_text(report(aconn))
+    assert "anac_pvl" in txt and "SCUOLE" in txt
+    st, _, page = call(Dashboard(db_dsn), "GET", "/stato")
+    assert st.startswith("200") and "Stato del sistema" in page
