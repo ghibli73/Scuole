@@ -23,4 +23,4 @@ logging:
 limits:
   min_seconds_between_requests: 0
 params:
-  ruleset_version: "2026.12-c"
+  ruleset_version: "2026.12-e"
