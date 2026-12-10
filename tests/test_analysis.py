@@ -76,7 +76,10 @@ def test_awarded_tenders_are_discarded():
     for t in ("Avviso di indagine di mercato per l'affidamento diretto del viaggio di istruzione",
               "Affidamento diretto previa richiesta di preventivi viaggio di istruzione",
               "Procedura aperta telematica viaggi di istruzione", "Richiesta preventivi viaggio di istruzione a Roma",
-              "Determina a contrarre e avviso di indagine di mercato per viaggio di istruzione"):
+              "Determina a contrarre e avviso di indagine di mercato per viaggio di istruzione",
+              # caso reale IC Cremona Uno, 09/12/2026: avvio di un confronto di preventivi su MePA, scadenza 16/12
+              "Determina n. 149 Avvio affidamento diretto su MEPA (Confronto di Preventivi ex art. 50) noleggio "
+              "autobus con autista per viaggi di istruzione"):
         assert not awarded_reason(t), t
 
 

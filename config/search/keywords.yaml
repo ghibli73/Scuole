@@ -55,7 +55,8 @@ school_procurement_signals: ["avviso pubblico", "avviso di indagine", "avviso es
                              "richiesta di preventivo", "richiesta di preventivi", "richiesta preventivo",
                              "richiesta preventivi", "richiesta di offerta", "richiesta offerta",
                              "lettera di invito", "invito a presentare", "bando di gara", "procedura aperta",
-                             "procedura negoziata", "rdo aperta", "avviso di gara", "avviso per la presentazione"]
+                             "procedura negoziata", "rdo aperta", "avviso di gara", "avviso per la presentazione",
+                             "confronto di preventivi", "confronto preventivi", "confronto tra preventivi", "indizione", "determina di indizione", "avvio procedura", "avvio della procedura", "avvio affidamento", "avvio dell affidamento", "rdo", "richiesta di offerta"]
 school_entry_exclusions: ["rimborso", "rimborsi", "anticipo fondi", "anticipo", "assunzione in bilancio",
                           "variazione di bilancio", "nomina", "referente", "regolamento", "modello", "modulistica",
                           "relazione finale", "sollecito", "versamento", "versamenti", "pagamento", "pagamenti",
@@ -74,7 +75,7 @@ school_entry_exclusions: ["rimborso", "rimborsi", "anticipo fondi", "anticipo", 
                           "fase d'istituto", "fase di istituto"]
 # Gare gia affidate (utente 2026-12-08: "le gare ormai affidate non sono alla portata, vanno scartate").
 # Valgono sul titolo, salvo che il titolo inviti ancora a presentare offerte.
-awarded_signals: ["affidamento diretto", "affido diretto", "determina di affidamento del", "decisione a contrarre",
+awarded_signals: ["affidamento diretto", "decisione di contrarre", "affido diretto", "determina di affidamento del", "decisione a contrarre",
                   "determina a contrarre", "decisione dirigenziale", "determina dirigenziale", "determina n",
                   "determina", "decreto", "aggiudicazione", "aggiudicato", "aggiudicata", "affidato", "affidata",
                   "determina di affidamento", "determina affidamento", "decreto di affidamento",
@@ -83,4 +84,5 @@ open_call_signals: ["indagine di mercato", "manifestazione di interesse", "manif
                     "avviso esplorativo", "avviso pubblico", "richiesta di preventivo", "richiesta di preventivi",
                     "richiesta preventivi", "richiesta di offerta", "lettera di invito", "invito a presentare",
                     "bando di gara", "procedura aperta", "procedura negoziata", "previa consultazione",
-                    "previa indagine", "previa richiesta"]
+                    "previa indagine", "previa richiesta",
+                    "confronto di preventivi", "confronto preventivi", "confronto tra preventivi", "indizione", "determina di indizione", "avvio procedura", "avvio della procedura", "avvio affidamento", "avvio dell affidamento", "rdo", "richiesta di offerta"]
