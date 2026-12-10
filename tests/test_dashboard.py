@@ -247,8 +247,13 @@ def test_calendar_overview_and_notifications(aconn, db_dsn):
     assert f"/gara/{t}" in page and "IC a" in page
     page = call(app, "GET", "/panoramica")[2]
     assert "<svg" in page and "Udine" in page and "/?provincia=UD" in page and "Stage linguistico a Dublino" in page
-    page = call(app, "GET", "/notifiche")[2]
-    assert "Nuova gara &lt;b&gt;x&lt;/b&gt;" in page
+    import os
+    os.environ["T85_MAIL_TO"] = "ufficio@example.org"
+    try:
+        page = call(app, "GET", "/notifiche")[2]
+    finally:
+        del os.environ["T85_MAIL_TO"]
+    assert "Nuova gara &lt;b&gt;x&lt;/b&gt;" in page and "ufficio@example.org" in page
     aid = aconn.execute("SELECT id FROM alerts").fetchone()[0]
     st, _, _ = call(app, "POST", f"/allerta/{aid}/letta", b"", {"HTTP_ORIGIN": "http://localhost:8085"})
     assert st.startswith("303")

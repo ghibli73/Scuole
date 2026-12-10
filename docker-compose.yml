@@ -69,6 +69,8 @@ services:
         condition: service_healthy
     environment:
       T85_DATABASE_URL: postgresql://t85_app:${POSTGRES_PASSWORD}@db:5432/t85
+      # solo i destinatari, per la pagina Notifiche (la password dell'email resta al worker)
+      T85_MAIL_TO: ${T85_MAIL_TO:-}
       TZ: Europe/Rome
     ports:
       - "127.0.0.1:8085:8085"   # raggiungibile solo da questo PC

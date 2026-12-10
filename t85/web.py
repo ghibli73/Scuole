@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from t85.schoolname import SCHOOL_SQL, school_label
+from t85.schoolname import SCHOOL_SQL, from_text, school_label
 from t85.webmap import PROVINCES
 
 ROME = ZoneInfo("Europe/Rome")
@@ -372,6 +372,7 @@ class Dashboard:
         for (tid, score, title, authority, deadline, region, province, municipality, cat, part, value, dests,
              decision, by, school, descr, status, src) in rows:
             school, _ = school_label(school, title, descr)
+            school = school or from_text(authority)   # es. "ISTITUTO D'ISTRUZIONE SUPERIORE ..." come stazione appaltante
             days = (deadline - now).days if deadline else None
             out.append([score, school or "", authority, title, CATEGORIES.get(cat or "", cat or ""),
                         REGIONS.get(region or "", region or ""), province or "", municipality or "",
@@ -497,20 +498,20 @@ class Dashboard:
         return _page("Mappa e analisi", body)
 
     def notifications_page(self) -> bytes:
-        from t85.notify import MailConfig
-        cfg = MailConfig.from_env()
+        import os
+        recipients = [a.strip() for a in os.environ.get("T85_MAIL_TO", "").split(",") if a.strip()]
         with self._conn() as c:
             sent = c.execute("""SELECT sent_at, status, recipients, tenders, alerts, detail FROM notifications_sent
                                 ORDER BY sent_at DESC LIMIT 20""").fetchall()
             alerts = c.execute("""SELECT al.id, al.created_at, al.severity::text, al.kind::text, al.message, al.tender_id
                                   FROM alerts al WHERE al.acknowledged_at IS NULL
                                   ORDER BY al.created_at DESC LIMIT 100""").fetchall()
-        if cfg:
-            mail = (f'<p>Il riepilogo arriva dal lunedì al sabato alle 7:30 a: <b>{e(", ".join(cfg.recipients))}</b>.</p>'
+        if recipients:
+            mail = (f'<p>Il riepilogo arriva dal lunedì al sabato alle 7:30 a: <b>{e(", ".join(recipients))}</b>.</p>'
                     '<p class="meta">Per aggiungere una collega: scrivere il suo indirizzo in T85_MAIL_TO nel file .env '
                     'del PC (indirizzi separati da virgola) e riavviare il worker.</p>')
         else:
-            mail = '<p>Email non configurata: mancano indirizzo o password per le app nel file .env del PC.</p>'
+            mail = '<p>Destinatari non indicati: manca T85_MAIL_TO nel file .env del PC.</p>'
         sent_rows = "".join(f'<tr><td>{_fmt_dt(t)}</td><td>{e(s)}</td><td>{n} gare, {a} avvisi a {r} destinatari'
                             f'{" – " + e(d[:200]) if d else ""}</td></tr>' for t, s, r, n, a, d in sent) or \
             '<tr><td class="meta">Nessun invio registrato</td></tr>'
