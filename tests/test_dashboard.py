@@ -211,3 +211,45 @@ def test_quality_report_and_status_page(aconn, db_dsn):
     assert "anac_pvl" in txt and "SCUOLE" in txt
     st, _, page = call(Dashboard(db_dsn), "GET", "/stato")
     assert st.startswith("200") and "Stato del sistema" in page
+
+
+def test_search_province_filter_and_export(aconn, db_dsn):
+    import zipfile
+    t = _tender(aconn, "a", "Stage linguistico a Malta", score=91)
+    _tender(aconn, "b", "=HYPERLINK(\"http://x\") Viaggio a Roma", score=60)
+    aconn.execute("UPDATE tenders SET province = 'PN' WHERE id <> %s", (t,))
+    app = Dashboard(db_dsn)
+    page = call(app, "GET", "/?cerca=malta")[2]
+    assert "Stage linguistico a Malta" in page and "Viaggio a Roma" not in page
+    page = call(app, "GET", "/?provincia=PN")[2]
+    assert "Viaggio a Roma" in page and "Malta" not in page
+    st, hd, body = call(app, "GET", "/esporta.csv?vista=aperte")
+    assert st.startswith("200") and "attachment" in hd["Content-Disposition"]
+    assert body.startswith("﻿Punteggio;Istituto") and "'=HYPERLINK" in body   # niente formule da Excel
+    env = {"REQUEST_METHOD": "GET", "PATH_INFO": "/esporta.xlsx", "QUERY_STRING": "", "wsgi.input": io.BytesIO(),
+           "HTTP_HOST": "localhost:8085"}
+    setup_testing_defaults(env)
+    data = b"".join(app(env, lambda s, h: None))
+    z = zipfile.ZipFile(io.BytesIO(data))
+    sheet = z.read("xl/worksheets/sheet1.xml").decode()
+    assert "Stage linguistico a Malta" in sheet and "xl/workbook.xml" in z.namelist()
+
+
+def test_calendar_overview_and_notifications(aconn, db_dsn):
+    t = _tender(aconn, "a", "Stage linguistico a Dublino", score=88, days=3)
+    aconn.execute("INSERT INTO alerts (kind, severity, message, dedup_key, tender_id) VALUES "
+                  "('nuova_opportunita', 'info', 'Nuova gara <b>x</b>', 'k1', %s)", (t,))
+    app = Dashboard(db_dsn)
+    dl = aconn.execute("SELECT deadline_at FROM tenders WHERE id = %s", (t,)).fetchone()[0]
+    from zoneinfo import ZoneInfo
+    month = dl.astimezone(ZoneInfo("Europe/Rome")).strftime("%Y-%m")
+    page = call(app, "GET", f"/calendario?mese={month}")[2]
+    assert f"/gara/{t}" in page and "IC a" in page
+    page = call(app, "GET", "/panoramica")[2]
+    assert "<svg" in page and "Udine" in page and "/?provincia=UD" in page and "Stage linguistico a Dublino" in page
+    page = call(app, "GET", "/notifiche")[2]
+    assert "Nuova gara &lt;b&gt;x&lt;/b&gt;" in page
+    aid = aconn.execute("SELECT id FROM alerts").fetchone()[0]
+    st, _, _ = call(app, "POST", f"/allerta/{aid}/letta", b"", {"HTTP_ORIGIN": "http://localhost:8085"})
+    assert st.startswith("303")
+    assert aconn.execute("SELECT acknowledged_at IS NOT NULL FROM alerts").fetchone()[0]
