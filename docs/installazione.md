@@ -65,6 +65,16 @@ Su Windows le automazioni girano finche Docker Desktop e acceso. In Docker Deskt
 lasciare attivo "Start Docker Desktop when you sign in to your computer". Il PC deve restare acceso e con
 l'utente connesso; se si spegne, alla riaccensione ogni lavoro mancato viene recuperato una volta.
 
+Docker Desktop puo chiudersi da solo (successo l'8/12/2026: due giorni senza scansioni ne email). Per riaccenderlo
+in automatico, una volta sola da PowerShell nella cartella del progetto:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\installa-controllo-docker.ps1
+```
+
+Ogni 15 minuti controlla che Docker risponda e, se no, lo riavvia; il registro e in
+`%LOCALAPPDATA%\t85\controllo-docker.log`. Per toglierlo: `schtasks /Delete /TN "T85 controllo Docker" /F`.
+
 ## 6. Dashboard ed email giornaliera (FASE 6)
 
 ```bash

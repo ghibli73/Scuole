@@ -48,13 +48,14 @@ consip_aq_signals: ["accordo quadro consip", "adesione all'accordo quadro", "ord
 # Voci degli albi delle scuole (FASE 7, prova generale 2026-12-08). Un albo pubblica molti atti che citano
 # viaggi o Erasmus ma non chiedono offerte: si tiene una voce solo se ha un segno di procedura di acquisto
 # e nessun segno di atto interno.
-school_procurement_signals: ["avviso", "indagine di mercato", "manifestazione di interesse", "manifestazioni di interesse",
+# FASE 7 (2026-12-10): solo inviti veri a presentare offerte. Determine e decisioni a contrarre senza
+# avviso sono atti con cui la scuola affida il servizio direttamente: non partecipabili.
+school_procurement_signals: ["avviso pubblico", "avviso di indagine", "avviso esplorativo", "indagine di mercato",
+                             "manifestazione di interesse", "manifestazioni di interesse",
                              "richiesta di preventivo", "richiesta di preventivi", "richiesta preventivo",
-                             "richiesta preventivi", "richiesta di offerta", "richiesta offerta", "preventivi",
-                             "lettera di invito", "invito a presentare", "bando di gara", "gara", "procedura",
-                             "rdo", "trattativa diretta", "affidamento", "decisione a contrarre",
-                             "determina a contrarre", "determina di avvio", "determina avvio", "offerte", "offerta",
-                             "capitolato", "cig", "noleggio"]
+                             "richiesta preventivi", "richiesta di offerta", "richiesta offerta",
+                             "lettera di invito", "invito a presentare", "bando di gara", "procedura aperta",
+                             "procedura negoziata", "rdo aperta", "avviso di gara", "avviso per la presentazione"]
 school_entry_exclusions: ["rimborso", "rimborsi", "anticipo fondi", "anticipo", "assunzione in bilancio",
                           "variazione di bilancio", "nomina", "referente", "regolamento", "modello", "modulistica",
                           "relazione finale", "sollecito", "versamento", "versamenti", "pagamento", "pagamenti",
@@ -65,10 +66,17 @@ school_entry_exclusions: ["rimborso", "rimborsi", "anticipo fondi", "anticipo", 
                           "esperto", "esperti", "tutor", "conferimento", "circolare", "comunicazione alle famiglie",
                           "informativa", "privacy", "il progetto", "erasmus days", "le nostre esperienze",
                           "esperienze", "diario di bordo", "galleria", "fotografie", "acquisto magliette",
-                          "acquisto software", "aggiudicazione", "esito", "decreto di aggiudicazione"]
+                          "acquisto software", "aggiudicazione", "esito", "decreto di aggiudicazione",
+                          # rivolti ad alunni o famiglie, o gare sportive (prova generale 2026-12-10)
+                          "avviso alunni", "avviso agli alunni", "avviso studenti", "avviso agli studenti",
+                          "avviso famiglie", "avviso alle famiglie", "avviso genitori", "pon", "gara di orienteering",
+                          "gara di sci", "gara sportiva", "gare sportive", "giochi sportivi", "campionati studenteschi",
+                          "fase d'istituto", "fase di istituto"]
 # Gare gia affidate (utente 2026-12-08: "le gare ormai affidate non sono alla portata, vanno scartate").
 # Valgono sul titolo, salvo che il titolo inviti ancora a presentare offerte.
-awarded_signals: ["affidamento diretto", "aggiudicazione", "aggiudicato", "aggiudicata", "affidato", "affidata",
+awarded_signals: ["affidamento diretto", "affido diretto", "determina di affidamento del", "decisione a contrarre",
+                  "determina a contrarre", "decisione dirigenziale", "determina dirigenziale", "determina n",
+                  "determina", "decreto", "aggiudicazione", "aggiudicato", "aggiudicata", "affidato", "affidata",
                   "determina di affidamento", "determina affidamento", "decreto di affidamento",
                   "trattativa diretta", "ordinativo", "adesione", "esito", "contratto stipulato", "stipula"]
 open_call_signals: ["indagine di mercato", "manifestazione di interesse", "manifestazioni di interesse",

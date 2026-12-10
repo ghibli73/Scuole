@@ -6,6 +6,8 @@ mai interpretato come istruzione. Ogni campo estratto porta la citazione e la pa
 from __future__ import annotations
 
 import io
+import logging
+from html import unescape as html_unescape
 import json
 import re
 from datetime import datetime
@@ -64,6 +66,7 @@ def looks_scanned(content_size: int, pages: list[str]) -> bool:
 
 # -- testo ------------------------------------------------------------------
 
+logging.getLogger("pypdf").setLevel(logging.ERROR)   # avvisi sui font o oggetti malformati: innocui ma rumorosi
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f]")
 
 
@@ -72,10 +75,34 @@ def extract_pages(content: bytes, mime: str | None, url: str) -> list[str]:
     return [_CONTROL.sub(" ", p) for p in _extract_pages(content, mime, url)]
 
 
+def _unwrap_p7m(content: bytes) -> bytes | None:
+    """PDF firmato digitalmente (.pdf.p7m, CAdES): il PDF e contenuto in chiaro dentro la busta."""
+    start = content.find(b"%PDF-")
+    end = content.rfind(b"%%EOF")
+    if start >= 0 and end > start:
+        return content[start:end + 5]
+    return None
+
+
+def _docx_text(content: bytes) -> list[str]:
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        xml = z.read("word/document.xml").decode("utf-8", "replace")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    return [html_unescape(re.sub(r"<[^>]+>", "", xml))]
+
+
 def _extract_pages(content: bytes, mime: str | None, url: str) -> list[str]:
-    """Restituisce il testo per pagina. Solo PDF e HTML; altri formati -> ValueError."""
+    """Restituisce il testo per pagina. PDF (anche firmati .p7m), Word .docx, HTML; altri formati -> ValueError."""
     kind = (mime or "").split(";")[0].strip().lower()
     low = url.lower()
+    if content[:5] != b"%PDF-" and (low.endswith(".p7m") or "pkcs7" in kind or content[:1] == b"\x30"):
+        inner = _unwrap_p7m(content)
+        if inner:
+            content, kind, low = inner, "application/pdf", low.removesuffix(".p7m")
+    if content[:4] == b"PK\x03\x04" and (low.endswith(".docx") or "wordprocessingml" in kind
+                                         or b"word/document.xml" in content[:4000]):
+        return _docx_text(content)
     if kind == "application/pdf" or low.endswith(".pdf") or content[:5] == b"%PDF-":
         from pypdf import PdfReader
         reader = PdfReader(io.BytesIO(content))
