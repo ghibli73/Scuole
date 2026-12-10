@@ -258,3 +258,29 @@ def test_calendar_overview_and_notifications(aconn, db_dsn):
     st, _, _ = call(app, "POST", f"/allerta/{aid}/letta", b"", {"HTTP_ORIGIN": "http://localhost:8085"})
     assert st.startswith("303")
     assert aconn.execute("SELECT acknowledged_at IS NOT NULL FROM alerts").fetchone()[0]
+
+
+def test_password_login_required_when_set(aconn, db_dsn):
+    _tender(aconn, "a", "Stage linguistico a Malta", score=91)
+    app = Dashboard(db_dsn, password="segreta-123")
+    st, _, page = call(app, "GET", "/?regione=FVG")
+    assert st.startswith("200") and "Password" in page and "Malta" not in page
+    assert call(app, "GET", "/salute")[0].startswith("200")              # il controllo di salute resta libero
+    assert call(app, "GET", "/esporta.csv")[2].count("Malta") == 0        # anche l'export chiede l'accesso
+    origin = {"HTTP_ORIGIN": "http://localhost:8085", "CONTENT_TYPE": "application/x-www-form-urlencoded"}
+    st, hd, page = call(app, "POST", "/accesso", b"password=sbagliata&dopo=/", origin)
+    assert "non corretta" in page and "Set-Cookie" not in hd
+    st, hd, _ = call(app, "POST", "/accesso", b"password=segreta-123&dopo=/?regione=FVG", origin)
+    assert st.startswith("303") and hd["Location"] == "/?regione=FVG" and "HttpOnly" in hd["Set-Cookie"]
+    cookie = {"HTTP_COOKIE": hd["Set-Cookie"].split(";")[0]}
+    assert "Malta" in call(app, "GET", "/", headers=cookie)[2]
+    assert "Malta" not in call(app, "GET", "/", headers={"HTTP_COOKIE": "t85s=9999999999.falso"})[2]
+    assert "Malta" not in call(Dashboard(db_dsn, password="altra-password"), "GET", "/", headers=cookie)[2]
+
+
+def test_serve_refuses_network_without_password(monkeypatch):
+    from t85.web import serve
+    monkeypatch.setenv("T85_DASHBOARD_BIND", "0.0.0.0")
+    monkeypatch.delenv("T85_DASHBOARD_PASSWORD", raising=False)
+    with pytest.raises(SystemExit):
+        serve("postgresql://x/y", port=0)

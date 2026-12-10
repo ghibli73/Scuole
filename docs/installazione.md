@@ -124,3 +124,25 @@ git pull
 docker compose build app worker
 docker compose up -d worker      # applica le migrazioni all'avvio
 ```
+
+
+## 7. Aprire l'app dal telefono o dai PC delle colleghe (stessa rete)
+
+Per impostazione l'app si apre solo dal PC (http://localhost:8085). Per aprirla da altri dispositivi collegati
+alla stessa rete Wi-Fi o di ufficio:
+
+1. Nel file `.env` aggiungere:
+   ```
+   T85_DASHBOARD_BIND=0.0.0.0
+   T85_DASHBOARD_PASSWORD=una-password-di-almeno-8-caratteri
+   ```
+   Senza password (o con meno di 8 caratteri) l'app si rifiuta di partire in rete.
+2. `docker compose up -d dashboard`
+3. Trovare l'indirizzo del PC: `ipconfig`, voce "Indirizzo IPv4" della scheda Wi-Fi o Ethernet (es. 192.168.1.23).
+4. Dal telefono, collegato alla stessa rete: `http://192.168.1.23:8085`, inserire la password. L'accesso
+   dura 30 giorni su quel dispositivo; "Esci" in alto lo chiude.
+5. Se il telefono non si collega: in Windows la rete deve essere "Privata" (Impostazioni > Rete e Internet >
+   proprieta della rete) e il firewall deve consentire la porta 8085 in ingresso sulle reti private.
+
+Il collegamento e in chiaro (http) dentro la rete locale: usarlo solo su reti fidate (casa, ufficio), non su
+Wi-Fi pubbliche. Fuori dalla rete locale l'app non e raggiungibile.

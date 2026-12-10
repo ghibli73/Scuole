@@ -1,7 +1,7 @@
 # T85 School Tender Intelligence
 # db: PostgreSQL 16; app: comandi della riga di comando (migrazioni, connettori, prova dal vivo).
 # worker: scheduler permanente (A0) con tutti i lavori pianificati; riparte da solo dopo un riavvio.
-# dashboard: pagina web locale su http://localhost:8085 (solo da questo PC).
+# dashboard: app web su http://localhost:8085 (solo da questo PC, o dalla rete locale con password).
 services:
   db:
     image: postgres:16
@@ -71,9 +71,13 @@ services:
       T85_DATABASE_URL: postgresql://t85_app:${POSTGRES_PASSWORD}@db:5432/t85
       # solo i destinatari, per la pagina Notifiche (la password dell'email resta al worker)
       T85_MAIL_TO: ${T85_MAIL_TO:-}
+      T85_DASHBOARD_PASSWORD: ${T85_DASHBOARD_PASSWORD:-}
+      T85_DASHBOARD_BIND: ${T85_DASHBOARD_BIND:-127.0.0.1}
       TZ: Europe/Rome
     ports:
-      - "127.0.0.1:8085:8085"   # raggiungibile solo da questo PC
+      # Solo da questo PC per impostazione. Per aprirla dal telefono o dai PC delle colleghe sulla stessa rete:
+      # nel .env T85_DASHBOARD_BIND=0.0.0.0 e T85_DASHBOARD_PASSWORD=<password> (senza password non parte in rete).
+      - "${T85_DASHBOARD_BIND:-127.0.0.1}:8085:8085"
 
 volumes:
   pgdata:
