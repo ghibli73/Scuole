@@ -14,7 +14,7 @@ from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-h"
+RULESET_VERSION = "2026.12-i"
 
 # Ordine di preferenza quando il testo contiene piu categorie (priorita del committente: prima i soggiorni
 # linguistici, poi Erasmus e mobilita, poi i viaggi di istruzione; i servizi per ultimi).
