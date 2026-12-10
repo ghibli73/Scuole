@@ -68,12 +68,15 @@ def test_consip_order_flag():
 def test_awarded_tenders_are_discarded():
     from t85.classify import awarded_reason
     for t in ("Decisione a contrarre per l'affidamento diretto del servizio di soggiorno linguistico",
+              "DETERMINA N. 87 AFFIDAMENTO DEL SERVIZIO ORGANIZZAZIONE VIAGGIO STUDIO",
+              "ERRATA CORRIGE DECISIONE A CONTRARRE ERASMUS+ MOBILITA CLERMONT",
               "Determina di affidamento viaggio di istruzione a Vienna", "Aggiudicazione servizio viaggi di istruzione",
               "Trattativa diretta MePA viaggio di istruzione Roma"):
         assert awarded_reason(t), t
     for t in ("Avviso di indagine di mercato per l'affidamento diretto del viaggio di istruzione",
               "Affidamento diretto previa richiesta di preventivi viaggio di istruzione",
-              "Procedura aperta telematica viaggi di istruzione", "Richiesta preventivi viaggio di istruzione a Roma"):
+              "Procedura aperta telematica viaggi di istruzione", "Richiesta preventivi viaggio di istruzione a Roma",
+              "Determina a contrarre e avviso di indagine di mercato per viaggio di istruzione"):
         assert not awarded_reason(t), t
 
 
@@ -501,18 +504,19 @@ def test_school_entry_problems_from_dress_rehearsal():
            "Determina di anticipo fondi ai docenti coinvolti nella mobilita", "BUONO D'ORDINE N 188 BIGLIETTI AEREI",
            "Il progetto Erasmus+", "Erasmus plus", "Bando di selezione docenti Erasmus",
            "Avviso indagine di mercato viaggio di istruzione a.s. 2025/2026", "Rimborso quote viaggio ai genitori"]
-    good = ["Decisione a contrarre per l'affidamento diretto, soggiorno linguistico a.s. 2026/2027",
-            "Richiesta preventivi viaggio di istruzione Vienna marzo 2027",
-            "Determina di Avvio Viaggio di Istruzione a Vienna classi terze",
+    bad += ["Avviso alunni per PON English Camp", "GARA di ORIENTEERING a RIO TORTO - FASE D'ISTITUTO",
             "Noleggio pullman con conducente per le uscite didattiche"]
+    good = ["Richiesta preventivi viaggio di istruzione Vienna marzo 2027",
+            "Avviso di indagine di mercato soggiorno linguistico a.s. 2026/2027",
+            "Manifestazione di interesse per viaggio di istruzione a Praga"]
     assert all(problem(t, None, today) for t in bad), [t for t in bad if not problem(t, None, today)]
     assert not any(problem(t, None, today) for t in good)
     assert problem("Viaggio a Roma", None, today) and not problem("Viaggio a Roma", None, today, has_deadline=True)
 
 
 def test_school_entries_same_title_deduplicated_and_info_pages_excluded(aconn, monkeypatch):
-    a = _insert(aconn, "g1", "Decisione a contrarre affidamento mobilita Erasmus Siviglia")
-    b = _insert(aconn, "g2", "ERRATA CORRIGE Decisione a contrarre affidamento mobilita Erasmus Siviglia")
+    a = _insert(aconn, "g1", "Avviso di indagine di mercato mobilita Erasmus Siviglia")
+    b = _insert(aconn, "g2", "ERRATA CORRIGE Avviso di indagine di mercato mobilita Erasmus Siviglia")
     info = _insert(aconn, "g3", "Erasmus plus a Siviglia")
     aconn.execute("UPDATE tenders SET authority_id = (SELECT authority_id FROM tenders WHERE id = %s)", (a,))
     monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
@@ -561,3 +565,18 @@ def test_undated_old_or_ted_without_deadline_not_shown(aconn, monkeypatch):
     jobs_mod.job_classify(aconn, FakeRun(), {})
     notes = dict(aconn.execute("SELECT id, relevance_note FROM tenders WHERE is_relevant IS FALSE").fetchall())
     assert "troppo vecchio" in notes[old] and "TED" in notes[tedx]
+
+
+def test_signed_pdf_p7m_and_docx_are_read():
+    import io as _io
+    import zipfile
+    from t85 import documents as docs
+    pdf = (FIX / "lettera_invito.pdf").read_bytes()
+    p7m = b"\x30\x80\x06\x09*\x86H\x86\xf7\r\x01\x07\x02" + b"\x00" * 40 + pdf + b"\x00" * 300
+    assert any("2027" in p for p in docs.extract_pages(p7m, "application/octet-stream", "https://s.it/invito.pdf.p7m"))
+    buf = _io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>Offerte entro il 20/01/2027 "
+                                        "ore 12:00</w:t></w:r></w:p></w:body></w:document>")
+    pages = docs.extract_pages(buf.getvalue(), "application/octet-stream", "https://s.it/avviso.docx")
+    assert "Offerte entro il 20/01/2027" in pages[0]

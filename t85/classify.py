@@ -14,7 +14,7 @@ from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-g"
+RULESET_VERSION = "2026.12-h"
 
 # Ordine di preferenza quando il testo contiene piu categorie (priorita del committente: prima i soggiorni
 # linguistici, poi Erasmus e mobilita, poi i viaggi di istruzione; i servizi per ultimi).
@@ -193,7 +193,7 @@ def school_entry_problem(title: str | None, description: str | None, today: date
     if past:
         return past
     if not has_deadline and not any(_has(full, s) for s in signals):
-        return "nessun segno di procedura di acquisto (avviso, preventivi, affidamento...): pagina informativa"
+        return "nessun invito a presentare offerte (avviso, indagine di mercato, richiesta di preventivi...)"
     return None
 
 
@@ -210,5 +210,5 @@ def awarded_reason(title: str | None) -> str | None:
     awarded, open_call = _award_lists()
     hit = next((a for a in awarded if _has(head, a)), None)
     if hit and not any(_has(head, o) for o in open_call):
-        return f"gia affidata ('{hit}'): non e piu possibile partecipare"
+        return f"atto di affidamento ('{hit}') senza invito a presentare offerte: non partecipabile"
     return None

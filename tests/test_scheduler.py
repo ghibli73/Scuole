@@ -249,3 +249,12 @@ def test_pvl_job_extends_window(monkeypatch):
     out = j.job_anac_pvl(FakeConn(), FakeRun(), {"window_end": last})
     assert seen["lookback_hours"] >= 5 * 24 + 6
     assert "window_end" in out
+
+
+def test_orphan_running_runs_closed_at_start(sched_env):
+    s = sched_env[0]
+    with s.connect() as conn:
+        conn.execute("INSERT INTO t85.monitoring_runs (agent_code, job_name) VALUES ('A4', 'schools_crawl')")
+        assert s.close_orphans(conn) == ["schools_crawl"]
+        assert conn.execute("SELECT status FROM t85.monitoring_runs WHERE job_name = 'schools_crawl'"
+                            ).fetchone()[0] == "failed"

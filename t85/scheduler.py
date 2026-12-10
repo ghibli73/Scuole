@@ -138,10 +138,28 @@ class Scheduler:
                 done.append((name, self.run_job(conn, name)))
         return done
 
+    @staticmethod
+    def close_orphans(conn) -> list[str]:
+        """Esecuzioni rimaste "running" da un arresto (Docker chiuso, PC spento): se nessuno tiene il lucchetto
+        del lavoro, nessuno le sta eseguendo, e si chiudono come interrotte."""
+        closed = []
+        for (name,) in conn.execute("SELECT DISTINCT job_name FROM t85.monitoring_runs WHERE status = 'running'"
+                                    ).fetchall():
+            lock = zlib.crc32(name.encode())
+            if conn.execute("SELECT pg_try_advisory_lock(%s)", (lock,)).fetchone()[0]:
+                conn.execute("""UPDATE t85.monitoring_runs SET status = 'failed', finished_at = now(),
+                                    log = log || '[{"msg":"interrotto, chiuso all avvio dello scheduler"}]'::jsonb
+                                WHERE job_name = %s AND status = 'running'""", (name,))
+                conn.execute("SELECT pg_advisory_unlock(%s)", (lock,))
+                log.info("esecuzione interrotta chiusa: %s", name)
+                closed.append(name)
+        return closed
+
     def loop(self, interval: float = 30.0) -> None:
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, "_stop", True))
         with self.connect() as conn:
             self.sync(conn)
+            self.close_orphans(conn)
         log.info("scheduler avviato con %d lavori", len(self.defs))
         while not self._stop:
             try:
