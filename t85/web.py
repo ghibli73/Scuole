@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from t85.schoolname import SCHOOL_SQL, school_label
+from t85.webmap import PROVINCES
 
 ROME = ZoneInfo("Europe/Rome")
 REGIONS = {"FVG": "Friuli Venezia Giulia", "VEN": "Veneto", "LOM": "Lombardia"}
@@ -106,6 +107,15 @@ section h2{font-size:15px;margin:0 0 10px}
 .bar{height:8px;background:#eef0f3;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
 blockquote{margin:4px 0 0;padding:6px 10px;border-left:3px solid var(--line);color:var(--muted);font-size:13px;background:#fafbfc}
 a{color:var(--accent)}
+nav.top{margin-left:auto;display:flex;gap:14px;flex-wrap:wrap}nav.top a{text-decoration:none;font-size:14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px}.kpi b{display:block;font-size:24px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.cal div{background:#fff;border:1px solid var(--line);border-radius:6px;min-height:84px;padding:4px 6px;font-size:12px}
+.cal .dow{min-height:0;background:none;border:none;color:var(--muted);font-weight:600}.cal .off{background:#f1f2f4}.cal .today{border-color:var(--accent)}
+.cal a{display:block;margin-top:3px;padding:2px 4px;border-radius:4px;text-decoration:none;color:#fff;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.exp a{margin-left:8px}
+@media (max-width:720px){.card{grid-template-columns:52px 1fr}.actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}
+.grid2{grid-template-columns:1fr}main{padding:12px}header{padding:12px}th{width:auto}.cal div{min-height:60px;font-size:10px}}
 """
 
 
@@ -114,7 +124,9 @@ def _page(title: str, body: str) -> bytes:
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{e(title)} – T85 Gare scuole</title>
 <style>{CSS}</style></head><body>
 <header><h1><a href="/" style="color:inherit;text-decoration:none">T85 · Gare per le scuole</a></h1>
-<span class="sub">Viaggi d'istruzione, soggiorni linguistici, Erasmus+ · FVG, Veneto, Lombardia</span></header>
+<span class="sub">Viaggi d'istruzione, soggiorni linguistici, Erasmus+ · FVG, Veneto, Lombardia</span>
+<nav class="top"><a href="/">Gare</a><a href="/calendario">Calendario</a><a href="/panoramica">Mappa e analisi</a>
+<a href="/notifiche">Notifiche</a><a href="/stato">Stato</a></nav></header>
 <main>{body}</main></body></html>""".encode("utf-8")
 
 
@@ -153,6 +165,31 @@ class Dashboard:
                 return self._ok(start_response, _page("Stato del sistema",
                                 f'<p><a href="/">← Torna all\'elenco</a></p><section><h2>Stato del sistema</h2>'
                                 f'<pre style="white-space:pre-wrap;font-size:13px">{e(txt)}</pre></section>'))
+            if method == "GET" and path in ("/esporta.csv", "/esporta.xlsx"):
+                ext = path.rsplit(".", 1)[1]
+                body = self.export(parse_qs(environ.get("QUERY_STRING", "")), ext, environ.get("HTTP_HOST", ""))
+                ctype = "text/csv; charset=utf-8" if ext == "csv" else \
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                start_response("200 OK", [("Content-Type", ctype), ("Content-Length", str(len(body))),
+                                          ("Content-Disposition", f'attachment; filename="gare-t85-'
+                                           f'{self.now().astimezone(ROME):%Y%m%d}.{ext}"'),
+                                          ("X-Content-Type-Options", "nosniff")])
+                return [body]
+            if method == "GET" and path == "/calendario":
+                return self._ok(start_response, self.calendar_page(parse_qs(environ.get("QUERY_STRING", ""))))
+            if method == "GET" and path == "/panoramica":
+                return self._ok(start_response, self.overview_page())
+            if method == "GET" and path == "/notifiche":
+                return self._ok(start_response, self.notifications_page())
+            m = re.fullmatch(r"/allerta/(\d+)/letta", path)
+            if method == "POST" and m:
+                if not self._same_origin(environ):
+                    return self._error(start_response, "403 Forbidden", "Richiesta non consentita")
+                with self._conn() as c:
+                    c.execute("UPDATE alerts SET acknowledged_at = now() WHERE id = %s AND acknowledged_at IS NULL",
+                              (int(m.group(1)),))
+                start_response("303 See Other", [("Location", "/notifiche")])
+                return [b""]
             if method == "GET" and path == "/salute":
                 with self._conn() as c:
                     c.execute("SELECT 1")
@@ -222,13 +259,19 @@ class Dashboard:
 
     # -- pagine ---------------------------------------------------------------
 
-    def list_page(self, q: dict) -> bytes:
-        view = (q.get("vista") or ["aperte"])[0]
-        view = view if view in VIEWS else "aperte"
-        region = (q.get("regione") or [""])[0]
-        region = region if region in REGIONS else ""
-        cat = (q.get("categoria") or [""])[0]
-        cat = cat if cat in CATEGORIES else ""
+    @staticmethod
+    def _filters(q: dict) -> dict:
+        def one(k):
+            return (q.get(k) or [""])[0].strip()
+        view = one("vista") if one("vista") in VIEWS else "aperte"
+        region = one("regione") if one("regione") in REGIONS else ""
+        cat = one("categoria") if one("categoria") in CATEGORIES else ""
+        prov = one("provincia").upper() if one("provincia").upper() in PROVINCES else ""
+        return {"vista": view, "regione": region, "categoria": cat, "provincia": prov, "cerca": one("cerca")[:80]}
+
+    @staticmethod
+    def _where(f: dict) -> tuple[list[str], list]:
+        view = f["vista"]
         where = ["t.is_relevant IS TRUE"]
         params: list = []
         if view == "aperte":
@@ -240,22 +283,41 @@ class Dashboard:
             where = ["f.decision = 'seguo'", "t.status IN ('da_verificare','aperta','sospesa')"]
         else:
             where = ["f.decision = 'scartata'", "t.status IN ('da_verificare','aperta','sospesa')"]
-        if region:
+        if f["regione"]:
             where.append("t.region = %s")
-            params.append(region)
-        if cat:
+            params.append(f["regione"])
+        if f["categoria"]:
             where.append("t.category = %s")
-            params.append(cat)
+            params.append(f["categoria"])
+        if f["provincia"]:
+            where.append("t.province = %s")
+            params.append(f["provincia"])
+        if f["cerca"]:
+            # ricerca per istituto, stazione appaltante, comune o oggetto
+            where.append(f"""(t.title ILIKE %s OR a.name ILIKE %s OR t.municipality ILIKE %s
+                             OR coalesce({SCHOOL_SQL}, '') ILIKE %s OR t.description ILIKE %s)""")
+            like = "%" + f["cerca"].replace("\\", "").replace("%", "").replace("_", " ") + "%"
+            params += [like] * 5
+        return where, params
+
+    def _rows(self, c, f: dict, limit: int = 300):
+        where, params = self._where(f)
+        return c.execute(
+            f"""SELECT t.id, t.commercial_score, t.title, a.name, t.deadline_at, t.region::text, t.province,
+                       t.municipality, t.category::text, t.participation::text, t.estimated_value,
+                       t.destinations, f.decision, f.decided_by, {SCHOOL_SQL}, t.description,
+                       t.status::text, t.primary_source_url
+                FROM tenders t JOIN authorities a ON a.id = t.authority_id
+                LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                WHERE {' AND '.join(where)}
+                ORDER BY t.commercial_score DESC NULLS LAST, t.deadline_at NULLS LAST LIMIT %s""",
+            params + [limit]).fetchall()
+
+    def list_page(self, q: dict) -> bytes:
+        f = self._filters(q)
+        view = f["vista"]
         with self._conn() as c:
-            rows = c.execute(
-                f"""SELECT t.id, t.commercial_score, t.title, a.name, t.deadline_at, t.region::text, t.province,
-                           t.municipality, t.category::text, t.participation::text, t.estimated_value,
-                           t.destinations, f.decision, f.decided_by, {SCHOOL_SQL}, t.description
-                    FROM tenders t JOIN authorities a ON a.id = t.authority_id
-                    LEFT JOIN tender_feedback f ON f.tender_id = t.id
-                    WHERE {' AND '.join(where)}
-                    ORDER BY t.commercial_score DESC NULLS LAST, t.deadline_at NULLS LAST LIMIT 300""",
-                params).fetchall()
+            rows = self._rows(c, f)
             counts = dict(c.execute(
                 """SELECT 'aperte', count(*) FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
                    WHERE t.is_relevant AND t.status = 'aperta' AND t.deadline_at > now()
@@ -270,23 +332,200 @@ class Dashboard:
             last = c.execute("SELECT max(finished_at) FROM monitoring_runs WHERE status IN ('success','partial')"
                              ).fetchone()[0]
         now = self.now()
-        base = {"regione": region, "categoria": cat}
+        base = {k: v for k, v in f.items() if k != "vista" and v}
         tabs = "".join(
             f'<a class="{"on" if k == view else ""}" href="/?{e(urlencode({**base, "vista": k}))}">{e(label)}'
             f'{f" ({counts[k]})" if k in counts else ""}</a>' for k, label in VIEWS.items())
         reg_opts = '<option value="">Tutte le regioni</option>' + "".join(
-            f'<option value="{k}"{" selected" if k == region else ""}>{e(v)}</option>' for k, v in REGIONS.items())
+            f'<option value="{k}"{" selected" if k == f["regione"] else ""}>{e(v)}</option>' for k, v in REGIONS.items())
+        prov_opts = '<option value="">Tutte le province</option>' + "".join(
+            f'<option value="{k}"{" selected" if k == f["provincia"] else ""}>{e(v[1])} ({k})</option>'
+            for k, v in sorted(PROVINCES.items(), key=lambda kv: (kv[1][0], kv[1][1]))
+            if not f["regione"] or v[0] == f["regione"])
         cat_opts = '<option value="">Tutti i tipi</option>' + "".join(
-            f'<option value="{k}"{" selected" if k == cat else ""}>{e(v)}</option>'
+            f'<option value="{k}"{" selected" if k == f["categoria"] else ""}>{e(v)}</option>'
             for k, v in CATEGORIES.items() if k != "non_pertinente")
+        qs = e(urlencode({**base, "vista": view}))
         filters = (f'<form class="filters" method="get"><input type="hidden" name="vista" value="{e(view)}">'
-                   f'<select name="regione">{reg_opts}</select><select name="categoria">{cat_opts}</select>'
-                   f'<button type="submit">Filtra</button>'
-                   f'<span class="meta">Ultimo aggiornamento: {_fmt_dt(last)} · <a href="/stato">stato del sistema</a></span></form>')
+                   f'<input type="text" name="cerca" value="{e(f["cerca"])}" placeholder="Istituto, comune o parola">'
+                   f'<select name="regione">{reg_opts}</select><select name="provincia">{prov_opts}</select>'
+                   f'<select name="categoria">{cat_opts}</select><button type="submit">Filtra</button>'
+                   f'<span class="meta exp">Scarica: <a href="/esporta.xlsx?{qs}">Excel</a><a href="/esporta.csv?{qs}">CSV</a></span>'
+                   f'<span class="meta">Ultimo aggiornamento: {_fmt_dt(last)}</span></form>')
         back = "/?" + urlencode({**base, "vista": view})
-        cards = "".join(self._card(r, now, back) for r in rows) or \
+        cards = "".join(self._card(r[:16], now, back) for r in rows) or \
             '<div class="empty">Nessuna gara in questo elenco.</div>'
         return _page(VIEWS[view], f'<nav class="tabs">{tabs}</nav>{filters}{cards}')
+
+    EXPORT_HEADER = ["Punteggio", "Istituto", "Stazione appaltante", "Oggetto", "Tipo", "Regione", "Provincia",
+                     "Comune", "Scadenza", "Giorni rimasti", "Valore stimato (€)", "Partecipazione", "Destinazioni",
+                     "Stato", "Decisione", "Scheda", "Avviso originale"]
+
+    def export(self, q: dict, ext: str, host: str) -> bytes:
+        from t85.export import to_csv, to_xlsx
+        f = self._filters(q)
+        now = self.now()
+        with self._conn() as c:
+            rows = self._rows(c, f, limit=5000)
+        base = f"http://{host or 'localhost:8085'}"
+        out = []
+        for (tid, score, title, authority, deadline, region, province, municipality, cat, part, value, dests,
+             decision, by, school, descr, status, src) in rows:
+            school, _ = school_label(school, title, descr)
+            days = (deadline - now).days if deadline else None
+            out.append([score, school or "", authority, title, CATEGORIES.get(cat or "", cat or ""),
+                        REGIONS.get(region or "", region or ""), province or "", municipality or "",
+                        deadline.astimezone(ROME) if deadline else "", days if days is not None else "",
+                        float(value) if value is not None else "", PARTICIPATION.get(part, part or ""),
+                        ", ".join(dests or []), (status or "").replace("_", " "),
+                        (f"{'la segue' if decision == 'seguo' else 'scartata'} {by or ''}".strip() if decision else ""),
+                        f"{base}/gara/{tid}", _safe_url(src) or ""])
+        if ext == "csv":
+            return to_csv(self.EXPORT_HEADER, [[(v.strftime("%d/%m/%Y %H:%M") if isinstance(v, datetime) else v)
+                                                for v in r] for r in out])
+        return to_xlsx(self.EXPORT_HEADER, out)
+
+    def calendar_page(self, q: dict) -> bytes:
+        import calendar as cal
+        now = self.now().astimezone(ROME)
+        try:
+            y, mth = (int(x) for x in (q.get("mese") or [""])[0].split("-"))
+            first = datetime(y, mth, 1, tzinfo=ROME)
+        except ValueError:
+            first = datetime(now.year, now.month, 1, tzinfo=ROME)
+        nxt = datetime(first.year + (first.month == 12), first.month % 12 + 1, 1, tzinfo=ROME)
+        prev = datetime(first.year - (first.month == 1), (first.month - 2) % 12 + 1, 1, tzinfo=ROME)
+        with self._conn() as c:
+            rows = c.execute(
+                f"""SELECT t.id, t.deadline_at, t.title, t.commercial_score, {SCHOOL_SQL}, a.name, f.decision
+                    FROM tenders t JOIN authorities a ON a.id = t.authority_id
+                    LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                    WHERE t.is_relevant AND t.status IN ('aperta','da_verificare','sospesa')
+                      AND f.decision IS DISTINCT FROM 'scartata'
+                      AND t.deadline_at >= %s AND t.deadline_at < %s ORDER BY t.deadline_at""",
+                (first, nxt)).fetchall()
+        by_day: dict[int, list] = {}
+        for tid, dl, title, score, school, authority, decision in rows:
+            by_day.setdefault(dl.astimezone(ROME).day, []).append((tid, dl, title, score, school or authority, decision))
+        mesi = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre",
+                "ottobre", "novembre", "dicembre"]
+        colors = {"s-high": "#1f7a3a", "s-mid": "#a86a00", "s-low": "#8a8f98", "s-none": "#8a8f98"}
+        cells = "".join(f'<div class="dow">{d}</div>' for d in ("Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"))
+        for week in cal.Calendar(firstweekday=0).monthdayscalendar(first.year, first.month):
+            for d in week:
+                if not d:
+                    cells += '<div class="off"></div>'
+                    continue
+                today = " today" if (first.year, first.month, d) == (now.year, now.month, now.day) else ""
+                items = "".join(
+                    f'<a href="/gara/{tid}" style="background:{colors[_score_class(sc)]}" '
+                    f'title="{e(f"{dl.astimezone(ROME):%H:%M} · {sc or "–"}/100 · {who} · {title}")}">'
+                    f'{dl.astimezone(ROME):%H:%M} {"★ " if dec == "seguo" else ""}{e(who[:40])}</a>'
+                    for tid, dl, title, sc, who, dec in by_day.get(d, []))
+                cells += f'<div class="{today.strip()}"><b>{d}</b>{items}</div>'
+        body = (f'<section><h2>Scadenze di {mesi[first.month - 1]} {first.year} ({len(rows)})</h2>'
+                f'<p><a href="/calendario?mese={prev:%Y-%m}">← mese prima</a> · '
+                f'<a href="/calendario">oggi</a> · <a href="/calendario?mese={nxt:%Y-%m}">mese dopo →</a></p>'
+                f'<div class="cal">{cells}</div>'
+                f'<p class="meta">Colore = punteggio (verde 70+, arancio 45-69, grigio sotto). ★ = la segue qualcuno. '
+                f'Sono escluse le gare scartate.</p></section>')
+        return _page("Calendario scadenze", body)
+
+    def overview_page(self) -> bytes:
+        from t85.webmap import svg
+        active = """t.is_relevant AND t.status IN ('aperta','da_verificare','sospesa')
+                    AND (t.deadline_at IS NULL OR t.deadline_at > now()) AND f.decision IS DISTINCT FROM 'scartata'"""
+        with self._conn() as c:
+            regions = c.execute(
+                f"""SELECT t.region::text, count(*) FILTER (WHERE t.status = 'aperta'),
+                           count(*) FILTER (WHERE t.status <> 'aperta'), count(*) FILTER (WHERE f.decision = 'seguo'),
+                           coalesce(sum(t.estimated_value), 0), max(t.commercial_score)
+                    FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                    WHERE {active} GROUP BY 1""").fetchall()
+            provinces = c.execute(
+                f"""SELECT t.province, count(*), max(t.commercial_score), min(t.deadline_at),
+                           count(*) FILTER (WHERE t.status = 'aperta')
+                    FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                    WHERE {active} AND t.province IS NOT NULL GROUP BY 1 ORDER BY 2 DESC""").fetchall()
+            cats = c.execute(
+                f"""SELECT t.category::text, count(*), round(avg(t.commercial_score))
+                    FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                    WHERE {active} GROUP BY 1 ORDER BY 2 DESC""").fetchall()
+            top = c.execute(
+                f"""SELECT t.id, t.commercial_score, t.title, {SCHOOL_SQL}, a.name, t.deadline_at
+                    FROM tenders t JOIN authorities a ON a.id = t.authority_id
+                    LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                    WHERE {active} ORDER BY t.commercial_score DESC NULLS LAST LIMIT 10""").fetchall()
+        now = self.now()
+        reg = {r[0]: r for r in regions}
+        kpis = ""
+        for code, name in REGIONS.items():
+            r = reg.get(code, (code, 0, 0, 0, 0, None))
+            kpis += (f'<a class="kpi" style="text-decoration:none;color:inherit" href="/?regione={code}">'
+                     f'<span class="meta">{e(name)}</span><b>{r[1]}</b>aperte · {r[2]} da verificare'
+                     f'<div class="meta">{r[3]} seguite · valore {_money(r[4])}</div></a>')
+        tot = sum(r[1] for r in regions), sum(r[2] for r in regions)
+        kpis = (f'<div class="kpi"><span class="meta">Tre regioni</span><b>{tot[0]}</b>aperte · {tot[1]} da verificare'
+                f'</div>{kpis}')
+        counts = {p: n for p, n, *_ in provinces}
+        best = {p: b for p, _, b, *_ in provinces if b is not None}
+        open_by = {p: op for p, _, _, _, op in provinces}
+        mapsvg = svg(counts, best, lambda p: f"/?provincia={p}&vista={'aperte' if open_by.get(p) else 'da_verificare'}")
+        prov_rows = "".join(
+            f'<tr><td><a href="/?provincia={p}">{e(PROVINCES.get(p, ("", p))[1])} ({e(p)})</a></td><td>{n}</td>'
+            f'<td>{op}</td><td>{b if b is not None else "–"}</td><td>{_fmt_dt(dl)}</td></tr>'
+            for p, n, b, dl, op in provinces) or '<tr><td colspan="5" class="meta">Nessuna gara attiva</td></tr>'
+        mx = max([n for _, n, _ in cats] or [1])
+        cat_rows = "".join(
+            f'<tr><td>{e(CATEGORIES.get(k or "", k or "—"))}</td><td style="width:45%"><div class="bar">'
+            f'<i style="width:{int(100 * n / mx)}%"></i></div></td><td>{n}</td><td>{int(a) if a is not None else "–"}</td></tr>'
+            for k, n, a in cats)
+        top_rows = "".join(
+            f'<tr><td><span class="score {_score_class(sc)}" style="display:inline-block;width:38px;padding:2px 0;'
+            f'font-size:14px">{sc if sc is not None else "–"}</span></td><td><a href="/gara/{tid}">{e(title[:90])}</a>'
+            f'<div class="meta">{e(school or authority)}</div></td><td>{_fmt_dt(dl)}'
+            f'<div class="meta">{e(_days_left(dl, now))}</div></td></tr>'
+            for tid, sc, title, school, authority, dl in top)
+        body = (f'<div class="kpis">{kpis}</div>'
+                f'<section><h2>Mappa delle gare attive per provincia</h2>{mapsvg}'
+                f'<p class="meta">Tocca una provincia per vedere le sue gare. Cerchio più grande = più gare.</p></section>'
+                f'<div class="grid2"><section><h2>Per provincia</h2><table><tr><th>Provincia</th><th>Gare</th>'
+                f'<th>Aperte</th><th>Punteggio migliore</th><th>Prima scadenza</th></tr>{prov_rows}</table></section>'
+                f'<section><h2>Per tipo</h2><table><tr><th>Tipo</th><th></th><th>Gare</th><th>Punteggio medio</th></tr>'
+                f'{cat_rows}</table></section></div>'
+                f'<section><h2>Le 10 opportunità migliori</h2><table>{top_rows}</table></section>')
+        return _page("Mappa e analisi", body)
+
+    def notifications_page(self) -> bytes:
+        from t85.notify import MailConfig
+        cfg = MailConfig.from_env()
+        with self._conn() as c:
+            sent = c.execute("""SELECT sent_at, status, recipients, tenders, alerts, detail FROM notifications_sent
+                                ORDER BY sent_at DESC LIMIT 20""").fetchall()
+            alerts = c.execute("""SELECT al.id, al.created_at, al.severity::text, al.kind::text, al.message, al.tender_id
+                                  FROM alerts al WHERE al.acknowledged_at IS NULL
+                                  ORDER BY al.created_at DESC LIMIT 100""").fetchall()
+        if cfg:
+            mail = (f'<p>Il riepilogo arriva dal lunedì al sabato alle 7:30 a: <b>{e(", ".join(cfg.recipients))}</b>.</p>'
+                    '<p class="meta">Per aggiungere una collega: scrivere il suo indirizzo in T85_MAIL_TO nel file .env '
+                    'del PC (indirizzi separati da virgola) e riavviare il worker.</p>')
+        else:
+            mail = '<p>Email non configurata: mancano indirizzo o password per le app nel file .env del PC.</p>'
+        sent_rows = "".join(f'<tr><td>{_fmt_dt(t)}</td><td>{e(s)}</td><td>{n} gare, {a} avvisi a {r} destinatari'
+                            f'{" – " + e(d[:200]) if d else ""}</td></tr>' for t, s, r, n, a, d in sent) or \
+            '<tr><td class="meta">Nessun invio registrato</td></tr>'
+        kinds = {"nuova_opportunita": "Nuova gara", "rettifica": "Rettifica", "cambio_stato": "Cambio",
+                 "anomalia_admin": "Da controllare", "fonte_non_raggiungibile": "Fonte irraggiungibile",
+                 "schema_cambiato": "Fonte cambiata", "scadenza_72h": "Scade entro 72 ore"}
+        al_rows = "".join(
+            f'<tr><td>{_fmt_dt(t)}</td><td><span class="tag{" urgent" if sev in ("warning", "critical") else ""}">'
+            f'{e(kinds.get(k, k.replace("_", " ")))}</span></td><td>{e(msg[:400])}'
+            f'{f" · <a href=/gara/{tid}>scheda</a>" if tid else ""}</td><td><form method="post" '
+            f'action="/allerta/{aid}/letta"><button type="submit">Letta</button></form></td></tr>'
+            for aid, t, sev, k, msg, tid in alerts) or '<tr><td class="meta">Nessun avviso da leggere</td></tr>'
+        body = (f'<section><h2>Email giornaliera</h2>{mail}<table>{sent_rows}</table></section>'
+                f'<section><h2>Avvisi da leggere ({len(alerts)})</h2><table>{al_rows}</table></section>')
+        return _page("Notifiche", body)
 
     def _card(self, r, now, back) -> str:
         (tid, score, title, authority, deadline, region, province, municipality, cat, part, value, dests,
