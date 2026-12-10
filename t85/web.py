@@ -5,8 +5,13 @@ Tutti i testi provenienti dalle fonti sono dati: vengono sempre sottoposti a esc
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 import json
+import os
+import time
+from http.cookies import SimpleCookie
 import re
 import uuid
 from datetime import datetime, timezone
@@ -126,7 +131,7 @@ def _page(title: str, body: str) -> bytes:
 <header><h1><a href="/" style="color:inherit;text-decoration:none">T85 · Gare per le scuole</a></h1>
 <span class="sub">Viaggi d'istruzione, soggiorni linguistici, Erasmus+ · FVG, Veneto, Lombardia</span>
 <nav class="top"><a href="/">Gare</a><a href="/calendario">Calendario</a><a href="/panoramica">Mappa e analisi</a>
-<a href="/notifiche">Notifiche</a><a href="/stato">Stato</a></nav></header>
+<a href="/notifiche">Notifiche</a><a href="/stato">Stato</a><a href="/esci">Esci</a></nav></header>
 <main>{body}</main></body></html>""".encode("utf-8")
 
 
@@ -140,10 +145,70 @@ def _school_html(school: str | None, guessed: bool, authority: str) -> str:
     return f'<b>Istituto non indicato</b> <span class="meta">· gara di {e(authority)}</span>'
 
 
+SESSION_COOKIE = "t85s"
+SESSION_DAYS = 30
+
+
 class Dashboard:
-    def __init__(self, dsn: str, now=lambda: datetime.now(timezone.utc)):
+    def __init__(self, dsn: str, now=lambda: datetime.now(timezone.utc), password: str | None = None):
+        """password: se impostata (T85_DASHBOARD_PASSWORD), ogni pagina chiede l'accesso. Serve quando la
+        dashboard e raggiungibile da altri dispositivi della rete (telefono, PC delle colleghe)."""
         self.dsn = dsn
         self.now = now
+        self.password = password or None
+        self._key = hashlib.sha256(b"t85-dashboard:" + password.encode()).digest() if password else b""
+        self._failures: dict[str, list[float]] = {}
+
+    # -- accesso ----------------------------------------------------------------
+
+    def _sign(self, expiry: int) -> str:
+        return f"{expiry}.{hmac.new(self._key, str(expiry).encode(), hashlib.sha256).hexdigest()}"
+
+    def _logged_in(self, environ) -> bool:
+        if not self.password:
+            return True
+        cookies = SimpleCookie(environ.get("HTTP_COOKIE", ""))
+        token = cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else ""
+        try:
+            expiry = int(token.split(".", 1)[0])
+        except ValueError:
+            return False
+        return expiry > time.time() and hmac.compare_digest(token, self._sign(expiry))
+
+    def _too_many_failures(self, ip: str) -> bool:
+        recent = [t for t in self._failures.get(ip, []) if t > time.time() - 600]
+        self._failures[ip] = recent
+        return len(recent) >= 10
+
+    def login_page(self, error: str = "", nxt: str = "/") -> bytes:
+        msg = f'<p class="tag urgent">{e(error)}</p>' if error else ""
+        return _page("Accesso", f"""<section style="max-width:380px;margin:40px auto"><h2>Accesso</h2>{msg}
+<form method="post" action="/accesso" class="filters" style="flex-direction:column;align-items:stretch">
+<input type="hidden" name="dopo" value="{e(nxt)}">
+<input type="password" name="password" placeholder="Password" autofocus required
+ style="font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px">
+<button type="submit">Entra</button></form>
+<p class="meta">La password e nel file .env del PC (T85_DASHBOARD_PASSWORD).</p></section>""")
+
+    def _login(self, environ, start_response):
+        ip = environ.get("REMOTE_ADDR", "")
+        form = self._form(environ)
+        nxt = form.get("dopo", "/")
+        if not nxt.startswith("/") or nxt.startswith("//"):
+            nxt = "/"
+        if not self._same_origin(environ):
+            return self._error(start_response, "403 Forbidden", "Richiesta non consentita")
+        if self._too_many_failures(ip):
+            return self._ok(start_response, self.login_page("Troppi tentativi: riprovare tra 10 minuti.", nxt))
+        if hmac.compare_digest(form.get("password", "").encode(), self.password.encode()):
+            expiry = int(time.time()) + SESSION_DAYS * 86400
+            cookie = (f"{SESSION_COOKIE}={self._sign(expiry)}; Path=/; Max-Age={SESSION_DAYS * 86400}; "
+                      "HttpOnly; SameSite=Lax")
+            start_response("303 See Other", [("Location", nxt), ("Set-Cookie", cookie)])
+            return [b""]
+        self._failures.setdefault(ip, []).append(time.time())
+        time.sleep(1)
+        return self._ok(start_response, self.login_page("Password non corretta.", nxt))
 
     def _conn(self) -> psycopg.Connection:
         c = psycopg.connect(self.dsn, autocommit=True)
@@ -155,6 +220,24 @@ class Dashboard:
     def __call__(self, environ, start_response):
         method = environ["REQUEST_METHOD"]
         path = environ.get("PATH_INFO", "/")
+        if not self.password and path in ("/esci", "/accesso"):
+            start_response("303 See Other", [("Location", "/")])
+            return [b""]
+        if self.password and path not in ("/salute",):
+            if path == "/accesso" and method == "POST":
+                return self._login(environ, start_response)
+            if path == "/esci":
+                start_response("303 See Other", [("Location", "/accesso"),
+                                                  ("Set-Cookie", f"{SESSION_COOKIE}=; Path=/; Max-Age=0")])
+                return [b""]
+            if not self._logged_in(environ):
+                if method != "GET":
+                    return self._error(start_response, "403 Forbidden", "Accesso richiesto")
+                nxt = path + ("?" + environ["QUERY_STRING"] if environ.get("QUERY_STRING") else "")
+                return self._ok(start_response, self.login_page(nxt=nxt if path != "/accesso" else "/"))
+            if path == "/accesso":
+                start_response("303 See Other", [("Location", "/")])
+                return [b""]
         try:
             if method == "GET" and path == "/":
                 return self._ok(start_response, self.list_page(parse_qs(environ.get("QUERY_STRING", ""))))
@@ -667,6 +750,12 @@ class _QuietHandler(WSGIRequestHandler):
 
 
 def serve(dsn: str, host: str = "127.0.0.1", port: int = 8085) -> None:
-    with make_server(host, port, Dashboard(dsn), server_class=_ThreadingServer, handler_class=_QuietHandler) as srv:
+    app = Dashboard(dsn, password=os.environ.get("T85_DASHBOARD_PASSWORD", "").strip() or None)
+    exposed = os.environ.get("T85_DASHBOARD_BIND", "127.0.0.1") not in ("127.0.0.1", "localhost", "")
+    if exposed and (not app.password or len(app.password) < 8):
+        raise SystemExit("Dashboard aperta sulla rete (T85_DASHBOARD_BIND) senza una password di almeno 8 caratteri "
+                         "in T85_DASHBOARD_PASSWORD: non parto.")
+    print("Accesso con password: " + ("attivo" if app.password else "non attivo (solo da questo PC)"), flush=True)
+    with make_server(host, port, app, server_class=_ThreadingServer, handler_class=_QuietHandler) as srv:
         print(f"Dashboard su http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}", flush=True)
         srv.serve_forever()
