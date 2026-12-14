@@ -284,3 +284,17 @@ def test_serve_refuses_network_without_password(monkeypatch):
     monkeypatch.delenv("T85_DASHBOARD_PASSWORD", raising=False)
     with pytest.raises(SystemExit):
         serve("postgresql://x/y", port=0)
+
+
+def test_big_tenders_view(aconn, db_dsn):
+    # utente 2026-12-14: Consip, CUC e gare sopra soglia tornano nella ricerca, con una vista dedicata
+    big = _tender(aconn, "a", "Servizi viaggi di istruzione CUC")
+    aconn.execute("UPDATE tenders SET estimated_value = 1500000 WHERE id = %s", (big,))
+    consip = _tender(aconn, "b", "Ordinativo AQ viaggi", status="da_verificare")
+    aconn.execute("UPDATE tenders SET relevance_note = 'gara grande: Accordo Quadro Consip', deadline_at = NULL"
+                  " WHERE id = %s", (consip,))
+    _tender(aconn, "c", "Piccola uscita didattica")
+    page = call(Dashboard(db_dsn), "GET", "/?vista=grandi")[2]
+    assert "Gare grandi (2)" in page and "Servizi viaggi di istruzione CUC" in page
+    assert "Ordinativo AQ viaggi" in page and "Piccola uscita didattica" not in page
+    assert "Gara grande</span>" in call(Dashboard(db_dsn), "GET", "/")[2]

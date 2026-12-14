@@ -1,5 +1,5 @@
 # Punteggio commerciale deterministico 0-100 (sez. 8). Stessi input = stesso punteggio.
-version: "2026.12-c"
+version: "2026.12-d"
 components:
   relevance:        # 30, punti per categoria (priorita del committente, 2026-12-08:
                     # "massima priorita soggiorni linguistici, ma anche erasmus fuori da consip")
@@ -28,7 +28,7 @@ components:
     max: 20
     rules:
       - {when: "participation in [pec, email, piattaforma_telematica]", points: 6}
-      - {when: "consip_aq_order", points: 0, note: "Turismo 85 non e nell'AQ Consip ID 2919: ordini AQ non partecipabili"}
+      # 2026-12-14: le gare Consip non valgono piu 0 (utente: "rimettiamo nella ricerca" le gare grandi)
       - {when: "participation == mepa", points: 8, note: "Turismo 85 e abilitata MePA (confermato 2026-12-08)"}
       - {when: "notice_type in [indagine_mercato, manifestazione_interesse, richiesta_preventivi]", points: 6}
       - {when: "notice_type == bando", points: 4}

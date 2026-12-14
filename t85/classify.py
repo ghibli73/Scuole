@@ -14,7 +14,7 @@ from t85.connectors.common import load_yaml
 from t85.matching import match
 from t85.normalize import norm_text
 
-RULESET_VERSION = "2026.12-i"
+RULESET_VERSION = "2026.12-j"
 
 # Ordine di preferenza quando il testo contiene piu categorie (priorita del committente: prima i soggiorni
 # linguistici, poi Erasmus e mobilita, poi i viaggi di istruzione; i servizi per ultimi).
@@ -36,6 +36,27 @@ CPV_CATEGORY = {
 }
 
 
+# Gare grandi (utente 2026-12-14: "torniamo indietro con la decisione di scartare questi bandi grandi e
+# rimettiamo nella ricerca"): accordi quadro Consip, centrali di committenza / CUC / soggetti aggregatori
+# e procedure sopra la soglia UE dei servizi (140.000 EUR). Non si scartano piu come gia affidate.
+BIG_VALUE_EUR = 140_000
+BIG_AUTHORITY_RE = re.compile(
+    r"\b(centrale unica|centrale di committenza|centrali di committenza|cuc|soggetto aggregatore|consip|"
+    r"aria s ?p ?a|azienda regionale per l innovazione e gli acquisti|regione|citta metropolitana|provincia di|"
+    r"unione (territoriale|dei comuni|montana))\b")
+
+
+def is_big_tender(tender: dict, consip_aq: bool = False) -> bool:
+    """Gara grande: AQ Consip, centrale di committenza/CUC/regione, o valore stimato oltre la soglia UE."""
+    if consip_aq:
+        return True
+    value = tender.get("estimated_value")
+    if value is not None and float(value) >= BIG_VALUE_EUR:
+        return True
+    name = norm_text(tender.get("authority_name") or "").replace("'", " ")
+    return bool(name and BIG_AUTHORITY_RE.search(name))
+
+
 @dataclass
 class Classification:
     category: str
@@ -44,6 +65,7 @@ class Classification:
     reasons: list[str] = field(default_factory=list)
     consip_aq: bool = False
     destinations: list[str] = field(default_factory=list)
+    big: bool = False
 
 
 @lru_cache
@@ -99,10 +121,11 @@ def classify(tender: dict) -> Classification:
     consip_aq = any(_has(t, s) for s in consip)
     dests = list(dict.fromkeys(list(tender.get("destinations") or []) + find_destinations(text)))
 
+    big = is_big_tender(tender, consip_aq)
     if m.excluded_by:
         return Classification("non_pertinente", False, 0.9, [f"esclusione: '{m.excluded_by}'"], consip_aq, dests)
     awarded = awarded_reason(tender.get("title"))
-    if awarded:
+    if awarded and not big:
         return Classification("non_pertinente", False, 0.85, [awarded], consip_aq, dests)
 
     kw_cats = [c for c in CATEGORY_PRIORITY if c in m.categories]
@@ -134,13 +157,17 @@ def classify(tender: dict) -> Classification:
         return Classification("non_pertinente", False, 0.7,
                               reasons + ["non risulta destinato a scuole o studenti"], consip_aq, dests)
     reasons.append("stazione appaltante scolastica" if is_school else f"destinatari scolastici: '{signal}'")
-    if consip_aq:
-        # utente 2026-12-08: gli ordinativi su AQ Consip sono gia affidati agli aggiudicatari, fuori portata
-        return Classification(category, False, 0.9, reasons + ["ordinativo su Accordo Quadro Consip: gia affidato, "
-                              "Turismo 85 non e nell'AQ"], consip_aq, dests)
+    if big:
+        # utente 2026-12-14: le gare grandi tornano nella ricerca (prima, 2026-12-08, si scartavano)
+        if consip_aq:
+            reasons.append("gara grande: Accordo Quadro Consip (Turismo 85 non e nell'AQ)")
+        else:
+            reasons.append("gara grande: centrale di committenza, CUC o valore oltre 140.000 EUR")
+        if awarded:
+            reasons.append(f"attenzione: {awarded.split(':')[0]}")
     if dests:
         reasons.append(f"destinazioni: {', '.join(dests)}")
-    return Classification(category, True, confidence, reasons, consip_aq, dests)
+    return Classification(category, True, confidence, reasons, consip_aq, dests, big)
 
 
 _MONTHS = {m: i for i, m in enumerate(["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",

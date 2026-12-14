@@ -57,12 +57,28 @@ def test_strong_exclusion_wins():
 
 
 def test_consip_order_flag():
-    # utente 2026-12-08: ordinativi Consip e gare gia affidate vanno scartati
+    # utente 2026-12-14: le gare grandi (Consip, CUC, sopra soglia) tornano nella ricerca, segnalate
     c = classify({"title": "Viaggio di istruzione, adesione all'accordo quadro Consip", "is_school_authority": True})
-    assert c.consip_aq and not c.is_relevant
+    assert c.consip_aq and c.big and c.is_relevant
     c = classify({"title": "Viaggi di istruzione a.s. 2026/27", "description": "ordinativo di fornitura su AQ viaggi di istruzione",
                   "is_school_authority": True})
-    assert c.consip_aq and not c.is_relevant and "Consip" in c.reasons[-1]
+    assert c.consip_aq and c.is_relevant and any("Consip" in r for r in c.reasons)
+
+
+def test_big_tenders_back_in_search():
+    from t85.classify import is_big_tender
+    # CUC regionale, gia affidata nel titolo: resta nella ricerca con l'avvertenza
+    c = classify({"title": "Aggiudicazione servizi viaggi di istruzione", "is_school_authority": False,
+                  "description": "per gli istituti scolastici",
+                  "authority_name": "REGIONE AUTONOMA FRIULI VENEZIA GIULIA - CENTRALE UNICA DI COMMITTENZA"})
+    assert c.big and c.is_relevant and any("attenzione" in r for r in c.reasons)
+    assert is_big_tender({"estimated_value": 140000})
+    assert is_big_tender({"authority_name": "CUC Saronno"})
+    assert not is_big_tender({"estimated_value": 9000, "authority_name": "IC Cremona Uno"})
+    # la piccola determina di una scuola resta scartata
+    c = classify({"title": "Determina di affidamento viaggio di istruzione a Vienna", "is_school_authority": True,
+                  "authority_name": "IC Udine 1", "estimated_value": 8000})
+    assert not c.is_relevant and not c.big
 
 
 def test_awarded_tenders_are_discarded():
@@ -128,9 +144,11 @@ def test_score_components_stay_within_bounds():
         (6, 6, 0, 0, 0, 1)
 
 
-def test_consip_order_zero_fit_and_not_relevant_zero():
+def test_consip_order_scored_and_not_relevant_zero():
+    # utente 2026-12-14: le gare Consip hanno di nuovo un punteggio
     s = scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, consip_aq=True, now=NOW)
-    assert s["t85_fit"] == 0
+    plain = scoring.score(_tender(), category="viaggio_istruzione", is_relevant=True, now=NOW)
+    assert s["t85_fit"] == plain["t85_fit"] and any("Consip" in w for w in s["explanation"]["t85_fit"])
     s = scoring.score(_tender(), category="non_pertinente", is_relevant=False, now=NOW)
     assert scoring.total(s) == 0
 
@@ -558,7 +576,7 @@ def test_pdf_text_with_nul_is_cleaned_and_bad_document_does_not_stop_others(acon
     assert st["https://a.example.it/1.pdf"] == "skipped" and st["https://b.example.it/2.pdf"] == "ok"
 
 
-def test_undated_old_or_ted_without_deadline_not_shown(aconn, monkeypatch):
+def test_undated_old_not_shown_but_ted_without_deadline_kept(aconn, monkeypatch):
     old = _insert(aconn, "u1", "Richiesta preventivi viaggio di istruzione a Roma")
     tedx = _insert(aconn, "u2", "Servizi di organizzazione viaggi di istruzione", school=False)
     aconn.execute("UPDATE tenders SET published_at = %s WHERE id = %s", (NOW - timedelta(days=200), old))
@@ -567,7 +585,10 @@ def test_undated_old_or_ted_without_deadline_not_shown(aconn, monkeypatch):
     monkeypatch.setattr(jobs_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: NOW)}))
     jobs_mod.job_classify(aconn, FakeRun(), {})
     notes = dict(aconn.execute("SELECT id, relevance_note FROM tenders WHERE is_relevant IS FALSE").fetchall())
-    assert "troppo vecchio" in notes[old] and "TED" in notes[tedx]
+    assert "troppo vecchio" in notes[old] and tedx not in notes
+    # utente 2026-12-14: le gare TED (di solito sopra soglia) restano nella ricerca, da verificare
+    note = aconn.execute("SELECT relevance_note FROM tenders WHERE id = %s AND is_relevant", (tedx,)).fetchone()[0]
+    assert "verificare se e ancora aperto" in note
 
 
 def test_signed_pdf_p7m_and_docx_are_read():
