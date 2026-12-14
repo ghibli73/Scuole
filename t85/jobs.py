@@ -477,15 +477,15 @@ def job_classify(conn, run, state) -> dict:
             else:
                 problem = school_entry_problem(t["title"], t["description"], now.astimezone(ROME).date(),
                                                has_deadline=t["deadline_at"] is not None)
-                if problem:
+                if problem and not c.big:
                     c.is_relevant = False
                     c.reasons = c.reasons + [problem]
         if c.is_relevant and t["deadline_at"] is None:
             # utente 2026-12-08: niente gare gia affidate o vecchie. Senza scadenza contano la fonte e la data.
             if t["source_code"] == "ted":
-                c.is_relevant = False
-                c.reasons = c.reasons + ["avviso TED senza termine per le offerte: di solito e un esito, gia affidato"]
-            elif t["published_at"] and (now - t["published_at"]).days > MAX_UNDATED_AGE_DAYS:
+                # utente 2026-12-14: le gare grandi TED restano nella ricerca, da verificare
+                c.reasons = c.reasons + ["avviso TED senza termine per le offerte: verificare se e ancora aperto"]
+            elif not c.big and t["published_at"] and (now - t["published_at"]).days > MAX_UNDATED_AGE_DAYS:
                 c.is_relevant = False
                 c.reasons = c.reasons + [f"pubblicato il {t['published_at']:%d/%m/%Y} senza scadenza: troppo vecchio"]
         results.append((t, c))

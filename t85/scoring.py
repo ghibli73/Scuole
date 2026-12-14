@@ -79,9 +79,10 @@ def _time(deadline: datetime | None, now: datetime) -> tuple[int, str]:
 
 def _fit(t: dict, consip_aq: bool, destinations: list[str]) -> tuple[int, list[str]]:
     c = config()["components"]["t85_fit"]
-    if consip_aq:
-        return 0, ["ordinativo su AQ Consip: Turismo 85 non puo partecipare"]
     pts, why = 0, []
+    if consip_aq:
+        # utente 2026-12-14: anche le gare grandi Consip hanno un punteggio (prima valevano 0)
+        why.append("accordo quadro Consip: Turismo 85 non e nell'AQ, verificare come partecipare")
     part = t.get("participation") or "non_indicata"
     if part == "mepa":
         pts += 8

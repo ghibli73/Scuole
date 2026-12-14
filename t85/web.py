@@ -38,9 +38,19 @@ PARTICIPATION = {"mepa": "MePA", "piattaforma_telematica": "Piattaforma telemati
 VIEWS = {
     "aperte": "Aperte",
     "da_verificare": "Da verificare",
+    "grandi": "Gare grandi",
     "seguite": "Le seguo",
     "scartate": "Scartate",
 }
+# Gare grandi: stessa regola di t85.classify.is_big_tender (valore oltre 140.000 EUR, Consip, CUC, regioni).
+BIG_SQL = ("(t.estimated_value >= 140000 OR t.relevance_note ILIKE '%%gara grande%%')")
+
+
+def _is_big(value, authority) -> bool:
+    from t85.classify import is_big_tender
+    return is_big_tender({"estimated_value": value, "authority_name": authority})
+
+
 SCORE_LABELS = {"relevance": ("Tipo di gara", 30), "value": ("Valore", 20), "t85_fit": ("Adatta a T85", 20),
                 "time": ("Tempo per rispondere", 15), "completeness": ("Dati completi", 10),
                 "proximity": ("Vicinanza a Udine", 5)}
@@ -102,7 +112,7 @@ button.follow{border-color:var(--hi);color:var(--hi)}button.discard{color:#9a2b2
 .title{font-weight:600;color:var(--ink);text-decoration:none}.title:hover{text-decoration:underline}
 .meta{color:var(--muted);font-size:13px;margin-top:4px}.school{font-size:14px;margin-top:4px}.meta b{color:var(--ink);font-weight:600}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:#eef2f7;margin-right:4px}
-.tag.urgent{background:#fdecea;color:#9a2b2b}.tag.follow{background:#e7f4ea;color:var(--hi)}
+.tag.urgent{background:#fdecea;color:#9a2b2b}.tag.follow{background:#e7f4ea;color:var(--hi)}.tag.big{background:#eef0fb;color:#33408f}
 .actions{display:flex;flex-direction:column;gap:6px;min-width:110px}
 .empty{color:var(--muted);padding:30px;text-align:center;background:#fff;border:1px dashed var(--line);border-radius:10px}
 table{border-collapse:collapse;width:100%;background:#fff}td,th{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top;font-size:14px}
@@ -362,6 +372,10 @@ class Dashboard:
         elif view == "da_verificare":
             where += ["t.status = 'da_verificare'", "(t.deadline_at IS NULL OR t.deadline_at > now())",
                       "f.decision IS DISTINCT FROM 'scartata'"]
+        elif view == "grandi":
+            # utente 2026-12-14: Consip, CUC/centrali di committenza e gare sopra soglia tornano nella ricerca
+            where += [BIG_SQL, "t.status IN ('da_verificare','aperta','sospesa')",
+                      "(t.deadline_at IS NULL OR t.deadline_at > now())", "f.decision IS DISTINCT FROM 'scartata'"]
         elif view == "seguite":
             where = ["f.decision = 'seguo'", "t.status IN ('da_verificare','aperta','sospesa')"]
         else:
@@ -402,12 +416,16 @@ class Dashboard:
         with self._conn() as c:
             rows = self._rows(c, f)
             counts = dict(c.execute(
-                """SELECT 'aperte', count(*) FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                f"""SELECT 'aperte', count(*) FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
                    WHERE t.is_relevant AND t.status = 'aperta' AND t.deadline_at > now()
                      AND f.decision IS DISTINCT FROM 'scartata'
                    UNION ALL
                    SELECT 'da_verificare', count(*) FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
                    WHERE t.is_relevant AND t.status = 'da_verificare'
+                     AND (t.deadline_at IS NULL OR t.deadline_at > now()) AND f.decision IS DISTINCT FROM 'scartata'
+                   UNION ALL
+                   SELECT 'grandi', count(*) FROM tenders t LEFT JOIN tender_feedback f ON f.tender_id = t.id
+                   WHERE t.is_relevant AND {BIG_SQL} AND t.status IN ('da_verificare','aperta','sospesa')
                      AND (t.deadline_at IS NULL OR t.deadline_at > now()) AND f.decision IS DISTINCT FROM 'scartata'
                    UNION ALL
                    SELECT 'seguite', count(*) FROM tender_feedback f JOIN tenders t ON t.id = f.tender_id
@@ -620,6 +638,8 @@ class Dashboard:
         tags = f'<span class="tag">{e(CATEGORIES.get(cat or "", cat or ""))}</span>'
         if dests:
             tags += f'<span class="tag">{e(", ".join(dests[:4]))}</span>'
+        if _is_big(value, authority):
+            tags += '<span class="tag big">Gara grande</span>'
         if decision == "seguo":
             tags += f'<span class="tag follow">La segue {e(by or "")}</span>'
         dl = f'<b>{_fmt_dt(deadline)}</b> ({e(_days_left(deadline, now))})' if deadline else "<b>scadenza da verificare</b>"
